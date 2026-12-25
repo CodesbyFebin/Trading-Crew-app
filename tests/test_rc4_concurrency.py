@@ -9,12 +9,24 @@ from crew.store import SQLiteStore, PostgresStore
 FIELDS = dict(execution_mode="PAPER", strategy_version="test", market_data_hash="m", policy_hash="p", risk_decision="APPROVED")
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
-def test_concurrent_receipt_append(tmp_path, backend):
+def test_concurrent_receipt_append(tmp_path, backend, request):
     if backend == "postgres":
         url = os.getenv("TEST_DATABASE_URL")
         if not url:
             pytest.skip("TEST_DATABASE_URL not set")
-        factory = lambda: PostgresStore(url)
+        import uuid
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        schema = "receipt_" + uuid.uuid4().hex
+        with psycopg.connect(url, autocommit=True) as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        def cleanup():
+            with psycopg.connect(url, autocommit=True) as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+        request.addfinalizer(cleanup)
+        isolated = make_conninfo(url, options="-csearch_path=" + schema)
+        factory = lambda: PostgresStore(isolated)
     else:
         factory = lambda: SQLiteStore(str(tmp_path / "receipt.db"))
     store = factory()
@@ -22,14 +34,19 @@ def test_concurrent_receipt_append(tmp_path, backend):
     ring = KeyRing({"concurrency": pub})
     barrier = Barrier(6)
     def append(_):
-        log = ReceiptLog(factory(), ring, priv, "concurrency")
-        barrier.wait(timeout=30)
-        return log.append(**FIELDS)
+        worker = factory()
+        try:
+            log = ReceiptLog(worker, ring, priv, "concurrency")
+            barrier.wait(timeout=30)
+            return log.append(**FIELDS)
+        finally:
+            worker.db.close()
     with ThreadPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(append, range(6)))
     log = ReceiptLog(store, ring, priv, "concurrency")
     assert len({r["receipt_id"] for r in results}) == 6
     assert log.verify()["ok"]
+    store.db.close()
 
 def test_empty_independent_checkpoint_and_wrong_key():
     priv, pub = generate_keypair()
