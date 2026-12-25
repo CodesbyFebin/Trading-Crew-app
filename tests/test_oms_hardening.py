@@ -6,7 +6,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from crew.oms import (Fenced, IllegalOrderTransition, Lease, Oms, Order, OrderState, OmsError)
+from crew.oms import (Fenced, IllegalOrderTransition, Lease, Oms, Order, OrderState, OmsError, TestnetVenue)
 from crew.store import SQLiteStore
 
 
@@ -174,3 +174,38 @@ def test_reconciliation_is_fail_closed_on_unknown_venue_status():
     blank = oms.reconcile({"c1": {"status": "", "executedQty": "0"}})
     assert any(d["drift"] == "UNKNOWN_VENUE_STATUS" for d in blank["drifts"])
     assert oms.reconcile({"c1": {"status": "NEW", "executedQty": "0"}})["ok"]   # NEW maps to ACKNOWLEDGED
+
+
+# --- Testnet-only kill control -----------------------------------------------------------------
+
+def test_kill_all_cancels_every_open_order_locally_and_at_the_venue():
+    store = SQLiteStore(); lease = Lease(store); tok = lease.acquire("engine", ttl_s=30)
+    calls = []
+    class Client:
+        def cancel_order(self, **kw): calls.append(kw); return {"status": "CANCELED"}
+    oms = Oms(store, venue=TestnetVenue(Client()), lease=lease, token=tok)
+    for cid in ("c1", "c2"):
+        oms.submit(cid, "BTCUSDT", "BUY", "0.01", "90000"); oms.mark_submitted(cid); oms.acknowledge(cid, "v")
+    oms.submit("c3", "BTCUSDT", "BUY", "0.01", "90000"); oms.mark_submitted("c3"); oms.acknowledge("c3", "v"); oms.fill("c3", "f1", "0.004", "89990")
+    res = oms.kill_all("operator kill")
+    assert sorted(res["cancelled"]) == ["c1", "c2", "c3"] and res["open_after"] == 0
+    assert len(calls) == 3 and all(c["client_order_id"] in ("c1", "c2", "c3") for c in calls)
+    assert all(oms.orders[c].state is OrderState.CANCELED for c in ("c1", "c2", "c3"))
+
+
+def test_kill_all_marks_unknown_when_the_venue_cancel_fails():
+    store = SQLiteStore(); lease = Lease(store); tok = lease.acquire("engine", ttl_s=30)
+    class Client:
+        def cancel_order(self, **kw): raise ConnectionError("venue unreachable")
+    oms = Oms(store, venue=TestnetVenue(Client()), lease=lease, token=tok)
+    oms.submit("c1", "BTCUSDT", "BUY", "0.01", "90000"); oms.mark_submitted("c1"); oms.acknowledge("c1", "v")
+    res = oms.kill_all("operator kill")
+    assert res["cancelled"] == [] and res["failed"] and oms.orders["c1"].state is OrderState.UNKNOWN
+
+
+def test_testnet_venue_cancel_all_uses_the_venue_endpoint():
+    calls = []
+    class Client:
+        def cancel_all_open_orders(self, **kw): calls.append(kw); return [{"status": "CANCELED"}]
+    TestnetVenue(Client()).cancel_all("BTCUSDT")
+    assert calls == [{"symbol": "BTCUSDT"}]

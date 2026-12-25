@@ -56,3 +56,7 @@ jobs:
         run: python -m pip_audit --disable-pip --no-deps -r requirements.lock
       - name: committed-secret scan
         run: python scripts/check_secrets.py
+      - name: SBOM (CycloneDX 1.5) with build provenance
+        run: python scripts/sbom.py --out sbom.cdx.json --version "${GITHUB_SHA::12}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        with: {name: sbom, path: sbom.cdx.json}

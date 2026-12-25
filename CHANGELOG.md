@@ -1,6 +1,16 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC6 packaging + SBOM; RC4 Testnet kill control)
+### Added
+- `scripts/sbom.py`: CycloneDX 1.5 SBOM from `requirements.lock` (one pypi-purl component per pin, lock sha256, build provenance from the GitHub environment). Wired into the CI security job (artifact) and the release job (published with SHA256SUMS).
+- `Oms.kill_all(reason)`: cancels every open order, venue-first when a venue is attached; a failed venue cancel marks the order UNKNOWN instead of reporting it cancelled. `TestnetVenue.cancel_all(symbol)` uses the testnet-only cancel-all endpoint.
+### Fixed
+- `desktop/build_deb.sh`: dpkg-deb refused the package because the inherited umask/setgid left the control directory at 2775; the script now clears the setgid bit and sets 0755/0644 explicitly.
+### Verified locally
+- Linux `.deb` built (42.6 MB), extracted, the bundled binary started headless, `/health/ready` returned ready and `tokens.json` was mode 600.
+- Firefox and WebKit cannot launch in this sandbox (missing libXcursor/libgtk-3/libgdk-3, no root): three-browser testing still has to run in CI.
+
 ## [Unreleased] - 2026-12-26 (RC3 OMS hardening: 12 findings)
 ### Fixed
 - Atomic fencing: `try_acquire_lease` (token = MAX+1 in one conditional INSERT, partial unique index on (name, token)) and `append_order_event_if_lease` (EXISTS check + INSERT in one statement) replace the read-then-write lease helpers; a stale token writes nothing. `leases` gains `expires_ms` and `kind` (SQLite and Postgres, with migration; Postgres columns widened to BIGINT).

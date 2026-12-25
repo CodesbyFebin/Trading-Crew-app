@@ -287,6 +287,22 @@ class Oms:
                             "state": self.orders[o.client_order_id].state.value})
         return {"checked": len(applied), "applied": applied, "errors": errors}
 
+    def kill_all(self, reason: str) -> dict:
+        """Emergency stop: cancel every open order. With a venue attached the cancel is sent there
+        first; a failed venue cancel leaves the order UNKNOWN (it is never reported as cancelled)."""
+        cancelled, failed = [], []
+        for o in list(self.orders.values()):
+            if not o.is_open: continue
+            if self.venue is not None:
+                try: self.venue.cancel(o.symbol, o.client_order_id)
+                except Exception as e:
+                    failed.append({"client_order_id": o.client_order_id, "error": f"{type(e).__name__}: {e}"})
+                    self.mark_unknown(o.client_order_id, f"venue cancel failed: {type(e).__name__}")
+                    continue
+            self.cancel(o.client_order_id, reason)
+            cancelled.append(o.client_order_id)
+        return {"cancelled": cancelled, "failed": failed, "open_after": len(self.open_orders())}
+
     def reconcile(self, venue_orders: dict[str, dict]) -> dict:
         """Compare internal order state with a venue snapshot keyed by client_order_id. Any difference,
         including a venue status this code does not know, is a drift; nothing is silently repaired."""
@@ -323,3 +339,6 @@ class TestnetVenue:
         return self.client.get_order(symbol=symbol, client_order_id=client_order_id)
     def cancel(self, symbol: str, client_order_id: str) -> dict:
         return self.client.cancel_order(symbol=symbol, client_order_id=client_order_id)
+    def cancel_all(self, symbol: str) -> dict:
+        """Venue-side cancel-all for one symbol (the testnet-only endpoint)."""
+        return self.client.cancel_all_open_orders(symbol=symbol)

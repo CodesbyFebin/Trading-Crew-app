@@ -33,6 +33,17 @@ Description: Trading Crew - multi-agent trading research app
  Tokens are generated per user on first run in ~/.local/share/trading-crew (mode 0600).
  Prices are a synthetic replay sample. Not financial advice.
 C
+# dpkg-deb refuses a control directory that is group-writable or setgid; the inherited umask (or a
+# setgid checkout) can produce mode 2775, so set the modes explicitly before packaging.
+chmod g-s "$R" "$R/DEBIAN" "$R/opt" "$R/usr" "$R/usr/bin" "$R/usr/share" "$R/usr/share/applications" \
+  "$R/usr/share/icons" "$R/usr/share/icons/hicolor" "$R/usr/share/icons/hicolor/512x512" \
+  "$R/usr/share/icons/hicolor/512x512/apps"
+chmod 0755 "$R" "$R/DEBIAN" "$R/opt" "$R/usr" "$R/usr/bin" "$R/usr/share" "$R/usr/share/applications" \
+  "$R/usr/share/icons" "$R/usr/share/icons/hicolor" "$R/usr/share/icons/hicolor/512x512" \
+  "$R/usr/share/icons/hicolor/512x512/apps"
+chmod 0644 "$R/DEBIAN/control" "$R/usr/share/applications/trading-crew.desktop" \
+  "$R/usr/share/icons/hicolor/512x512/apps/trading-crew.png"
+chmod -R a+rX "$R/opt"
 dpkg-deb --root-owner-group --build "$R" "dist/trading-crew_${VER}_${ARCH}.deb"
 ( cd dist && sha256sum "trading-crew_${VER}_${ARCH}.deb" > "trading-crew_${VER}_${ARCH}.deb.sha256" )
 echo "built dist/trading-crew_${VER}_${ARCH}.deb"
