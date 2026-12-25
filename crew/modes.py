@@ -32,18 +32,18 @@ def gate(frm: Mode, to: Mode, s: Stats, approval: Approval | None = None) -> Gat
     if LADDER.index(to) != LADDER.index(frm) + 1: return GateResult(False, ("can only promote one rung",))
     if to is Mode.PAPER:
         if not _positive_finite(s.oos_net_expectancy): r.append("needs positive out-of-sample net expectancy")
-        if not s.calibration_ok: r.append("needs calibration")
+        if s.calibration_ok is not True: r.append("needs calibration")
     elif to is Mode.LIVE_APPROVAL:
-        if s.paper_days < 30: r.append(f"needs 30+ paper days (have {s.paper_days})")
+        if type(s.paper_days) is not int or s.paper_days < 30: r.append(f"needs 30+ paper days (have {s.paper_days})")
         if not _positive_finite(s.paper_net_expectancy): r.append("needs positive paper net expectancy")
         if not _zero_finite(s.reconciliation_drift): r.append("reconciliation drift present/unknown")
-        if not s.kill_drill_passed: r.append("kill-switch drill not passed")
+        if s.kill_drill_passed is not True: r.append("kill-switch drill not passed")
         if not live_enabled(): r.append("LIVE_ENABLED=false")
     elif to is Mode.LIVE_AUTO:
-        if s.live_days < 30: r.append(f"needs 30+ supervised live days (have {s.live_days})")
-        if not s.slippage_within_model: r.append("live slippage outside/unknown versus model")
+        if type(s.live_days) is not int or s.live_days < 30: r.append(f"needs 30+ supervised live days (have {s.live_days})")
+        if s.slippage_within_model is not True: r.append("live slippage outside/unknown versus model")
         if not _zero_finite(s.reconciliation_drift): r.append("reconciliation drift present/unknown")
-        if not s.kill_drill_passed: r.append("kill-switch drill not passed")
+        if s.kill_drill_passed is not True: r.append("kill-switch drill not passed")
         if not live_enabled(): r.append("LIVE_ENABLED=false")
     if LADDER.index(to) > LADDER.index(Mode.PAPER):
         want = f"promote:{frm.value}->{to.value}"
