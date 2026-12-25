@@ -21,22 +21,28 @@ class Stats:
 class GateResult:
     allowed: bool; reasons: tuple[str,...]
 
+def _positive_finite(value: Decimal | None) -> bool:
+    return isinstance(value, Decimal) and value.is_finite() and value > 0
+
+def _zero_finite(value: Decimal | None) -> bool:
+    return isinstance(value, Decimal) and value.is_finite() and value == 0
+
 def gate(frm: Mode, to: Mode, s: Stats, approval: Approval | None = None) -> GateResult:
     r = []
     if LADDER.index(to) != LADDER.index(frm) + 1: return GateResult(False, ("can only promote one rung",))
     if to is Mode.PAPER:
-        if s.oos_net_expectancy is None or s.oos_net_expectancy <= 0: r.append("needs positive out-of-sample net expectancy")
+        if not _positive_finite(s.oos_net_expectancy): r.append("needs positive out-of-sample net expectancy")
         if not s.calibration_ok: r.append("needs calibration")
     elif to is Mode.LIVE_APPROVAL:
         if s.paper_days < 30: r.append(f"needs 30+ paper days (have {s.paper_days})")
-        if s.paper_net_expectancy is None or s.paper_net_expectancy <= 0: r.append("needs positive paper net expectancy")
-        if s.reconciliation_drift is None or s.reconciliation_drift != 0: r.append("reconciliation drift present/unknown")
+        if not _positive_finite(s.paper_net_expectancy): r.append("needs positive paper net expectancy")
+        if not _zero_finite(s.reconciliation_drift): r.append("reconciliation drift present/unknown")
         if not s.kill_drill_passed: r.append("kill-switch drill not passed")
         if not live_enabled(): r.append("LIVE_ENABLED=false")
     elif to is Mode.LIVE_AUTO:
         if s.live_days < 30: r.append(f"needs 30+ supervised live days (have {s.live_days})")
         if not s.slippage_within_model: r.append("live slippage outside/unknown versus model")
-        if s.reconciliation_drift is None or s.reconciliation_drift != 0: r.append("reconciliation drift present/unknown")
+        if not _zero_finite(s.reconciliation_drift): r.append("reconciliation drift present/unknown")
         if not s.kill_drill_passed: r.append("kill-switch drill not passed")
         if not live_enabled(): r.append("LIVE_ENABLED=false")
     if LADDER.index(to) > LADDER.index(Mode.PAPER):
