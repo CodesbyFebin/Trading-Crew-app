@@ -35,8 +35,8 @@ class OrderState(str, enum.Enum):
 
 TERMINAL = {OrderState.FILLED, OrderState.CANCELED, OrderState.REJECTED, OrderState.EXPIRED}
 LEGAL = {
-    OrderState.NEW: {OrderState.SUBMITTED, OrderState.REJECTED, OrderState.CANCELED},
-    OrderState.SUBMITTED: {OrderState.ACKNOWLEDGED, OrderState.REJECTED, OrderState.EXPIRED, OrderState.UNKNOWN},
+    OrderState.NEW: {OrderState.SUBMITTED, OrderState.REJECTED, OrderState.CANCELED, OrderState.UNKNOWN},
+    OrderState.SUBMITTED: {OrderState.ACKNOWLEDGED, OrderState.REJECTED, OrderState.EXPIRED, OrderState.UNKNOWN, OrderState.PARTIALLY_FILLED, OrderState.FILLED, OrderState.CANCELED},
     OrderState.ACKNOWLEDGED: {OrderState.PARTIALLY_FILLED, OrderState.FILLED, OrderState.CANCELED,
                               OrderState.EXPIRED, OrderState.UNKNOWN},
     OrderState.PARTIALLY_FILLED: {OrderState.PARTIALLY_FILLED, OrderState.FILLED, OrderState.CANCELED,
@@ -263,11 +263,26 @@ class Oms:
                 errors.append({"client_order_id": o.client_order_id, "error": f"{type(e).__name__}: {e}"})
                 self.mark_unknown(o.client_order_id, f"recovery query failed: {type(e).__name__}")
                 continue
-            st = str(snap.get("status", "")).upper()
-            executed = Decimal(str(snap.get("executedQty") or "0"))
+            try:
+                st = str(snap.get("status", "")).upper()
+                executed = Decimal(str(snap["executedQty"]))
+                if st not in VENUE_STATES or not executed.is_finite() or not o.filled_qty <= executed <= o.qty:
+                    raise OmsError("invalid venue status or executed quantity")
+                if (st == "FILLED") != (executed == o.qty):
+                    raise OmsError("venue status conflicts with executed quantity")
+                if st == "PARTIALLY_FILLED" and executed == 0:
+                    raise OmsError("partial execution must be positive")
+                if executed > o.filled_qty:
+                    price = self._incremental_price(o, executed, snap)
+                    if not price.is_finite() or price <= 0:
+                        raise OmsError("invalid incremental price")
+            except (ArithmeticError, ValueError, KeyError, TypeError, AttributeError, OmsError) as e:
+                self.mark_unknown(o.client_order_id, "invalid recovery snapshot")
+                errors.append({"client_order_id": o.client_order_id, "error": str(e)})
+                continue
             if executed > o.filled_qty:
                 price = self._incremental_price(o, executed, snap)
-                self.fill(o.client_order_id, f"recover:{executed}", executed - o.filled_qty, price)
+                self.fill(o.client_order_id, f"recover:{o.client_order_id}:{executed}", executed - o.filled_qty, price)
                 o = self.orders[o.client_order_id]
             if st in ("FILLED", "PARTIALLY_FILLED"):
                 if st == "FILLED" and o.state is not OrderState.FILLED:
@@ -290,11 +305,17 @@ class Oms:
     def kill_all(self, reason: str) -> dict:
         """Emergency stop: cancel every open order. With a venue attached the cancel is sent there
         first; a failed venue cancel leaves the order UNKNOWN (it is never reported as cancelled)."""
+        self._fence()
+        self.store.audit("oms", "kill", reason)
         cancelled, failed = [], []
         for o in list(self.orders.values()):
             if not o.is_open: continue
             if self.venue is not None:
-                try: self.venue.cancel(o.symbol, o.client_order_id)
+                self._fence()
+                try:
+                    reply = self.venue.cancel(o.symbol, o.client_order_id)
+                    if not isinstance(reply, dict) or reply.get("status") != "CANCELED":
+                        raise OmsError("venue did not confirm cancellation")
                 except Exception as e:
                     failed.append({"client_order_id": o.client_order_id, "error": f"{type(e).__name__}: {e}"})
                     self.mark_unknown(o.client_order_id, f"venue cancel failed: {type(e).__name__}")
@@ -312,7 +333,13 @@ class Oms:
             if v is None:
                 if o.is_open: drifts.append({"client_order_id": cid, "drift": "OPEN_INTERNALLY_MISSING_AT_VENUE"})
                 continue
-            vq = Decimal(str(v.get("executedQty", "0") or "0"))
+            try:
+                vq = Decimal(str(v["executedQty"]))
+                if not vq.is_finite() or vq < 0 or vq > o.qty:
+                    raise ValueError("invalid executed quantity")
+            except (ArithmeticError, ValueError, KeyError, TypeError, AttributeError):
+                drifts.append({"client_order_id": cid, "drift": "INVALID_VENUE_QUANTITY"})
+                continue
             if vq != o.filled_qty:
                 drifts.append({"client_order_id": cid, "drift": "FILLED_QTY_MISMATCH",
                                "internal": str(o.filled_qty), "venue": str(vq)})

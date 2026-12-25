@@ -25,10 +25,12 @@ def load_receipts(path: str | Path) -> list[dict]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print(__doc__.strip().splitlines()[2].strip()); return 2
+    if len(argv) not in (3, 5):
+        print("Usage: verify_receipts.py receipts.jsonl keyring.json [checkpoint.json anchor-keyring.json]"); return 2
     receipts, keyring = load_receipts(argv[1]), KeyRing.load(argv[2])
-    result = verify_chain(receipts, keyring)
+    checkpoint = json.loads(Path(argv[3]).read_text()) if len(argv) == 5 else None
+    anchors = KeyRing.load(argv[4]) if len(argv) == 5 else None
+    result = verify_chain(receipts, keyring, checkpoint, anchors)
     for e in result["errors"]: print(e)
     print(f"receipts: {result['count']}  keys: {len(keyring.keys)}  ok: {result['ok']}")
     return 0 if result["ok"] else 1

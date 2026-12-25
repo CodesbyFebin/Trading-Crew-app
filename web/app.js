@@ -6,7 +6,7 @@ document.getElementById('tb').onclick=()=>{TOK=document.getElementById('tk').val
 const $=s=>document.querySelector(s);const esc=s=>String(s??'—').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const PAGES=['Control Room','Showcase','Command Center','Reactor','Floor','Crew Pool','Tickets & Trace','Markets','Research','India D5','Risk Console','Connectors','Approvals','Reports','Backtests','Memory','Skills','LLM Routing','JEV'];
 let cur=decodeURIComponent(location.hash.slice(1))||'Showcase',S={},timers=[],feed=null,feedToken='',feedStatus='offline',chartHandle=null,marketWs=null,marketWsToken='',LIVE_MARKET={status:'CONNECTING'},liveSeries=null,liveSymbol='BTCUSDT';
-$('#tabs').innerHTML=PAGES.map(p=>`<a data-p="${p}">${p}</a>`).join('');
+$('#tabs').innerHTML=PAGES.map(p=>`<a href="#${encodeURIComponent(p)}" data-p="${p}">${p}</a>`).join('');
 document.querySelectorAll('#tabs a').forEach(a=>a.onclick=()=>{location.hash=a.dataset.p;});
 window.onhashchange=()=>{cur=decodeURIComponent(location.hash.slice(1));render()};
 setInterval(()=>{const t=new Date().toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';$('#clock').textContent=t;const c=$('#crclock');if(c)c.textContent=t},1000);
@@ -191,21 +191,23 @@ function wsbar(){
     chip(k.engaged?'danger':'ok','KILL · '+(k.engaged?'ENGAGED':'ARMED')),
   ].join('');
 }
-let palIdx=0;
+let palIdx=0,palReturn=null;
 function palItems(){const q=($('#cmdk-input')||{}).value||'';const s=q.trim().toLowerCase();return s?PAGES.filter(p=>p.toLowerCase().includes(s)):PAGES.slice();}
 function palRender(){const items=palItems();if(palIdx>=items.length)palIdx=Math.max(0,items.length-1);
   const list=$('#cmdk-list');if(!list)return;
-  list.innerHTML=items.length?items.map((p,i)=>`<li role="option" aria-selected="${i===palIdx}" data-p="${esc(p)}" class="${i===palIdx?'on':''}">${esc(p)}</li>`).join(''):'<li class="none">no page matches</li>';
+  list.innerHTML=items.length?items.map((p,i)=>`<li id="cmdk-option-${i}" role="option" aria-selected="${i===palIdx}" data-p="${esc(p)}" class="${i===palIdx?'on':''}">${esc(p)}</li>`).join(''):'<li class="none">no page matches</li>';
+  const input=$('#cmdk-input');if(items.length){input.setAttribute('aria-activedescendant','cmdk-option-'+palIdx);list.children[palIdx].scrollIntoView({block:'nearest'});}else input.removeAttribute('aria-activedescendant');
   list.querySelectorAll('li[data-p]').forEach(li=>li.onclick=()=>palGo(li.dataset.p));
 }
 function palGo(p){palClose();location.hash=p;}
-function palOpen(){const o=$('#cmdk');if(!o)return;o.hidden=false;palIdx=0;$('#cmdk-input').value='';palRender();$('#cmdk-input').focus();}
-function palClose(){const o=$('#cmdk');if(o)o.hidden=true;}
+function palOpen(){const o=$('#cmdk');if(!o)return;palReturn=document.activeElement;o.hidden=false;$('#cmdk-input').setAttribute('aria-expanded','true');palIdx=0;$('#cmdk-input').value='';palRender();$('#cmdk-input').focus();}
+function palClose(){const o=$('#cmdk');if(o){o.hidden=true;$('#cmdk-input').setAttribute('aria-expanded','false');if(palReturn)palReturn.focus();}}
 document.addEventListener('keydown',e=>{
   const open=!$('#cmdk').hidden;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open?palClose():palOpen();return;}
   if(!open)return;
-  if(e.key==='Escape'){e.preventDefault();palClose();}
+  if(e.key==='Tab'){e.preventDefault();$('#cmdk-input').focus();}
+  else if(e.key==='Escape'){e.preventDefault();palClose();}
   else if(e.key==='ArrowDown'){e.preventDefault();palIdx++;palRender();}
   else if(e.key==='ArrowUp'){e.preventDefault();palIdx--;palRender();}
   else if(e.key==='Enter'){const it=palItems()[palIdx];if(it){e.preventDefault();palGo(it);}}

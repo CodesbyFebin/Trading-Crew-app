@@ -28,6 +28,7 @@ def _ema(x: np.ndarray, n: int) -> np.ndarray:
 def build_dataset(rows: list[dict], *, horizon: int = 1, lookback: int = 24) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (X, y, index) for bars with enough history and a known future label.
     X[i] uses bars <= index[i]; y[i] = 1 when close[index[i] + horizon] > close[index[i]]."""
+    if horizon < 1 or lookback < 4: raise ValueError("invalid horizon or lookback")
     close = np.array([float(r["close"]) for r in rows], dtype=float)
     volume = np.array([float(r["volume"]) for r in rows], dtype=float)
     n = len(close)
@@ -52,7 +53,8 @@ def walk_forward(n: int, *, train_min: int = 120, test_size: int = 40, step: int
     """Expanding-window folds: train [0, t), embargo `embargo` samples, test [t+embargo, t+embargo+test_size).
     A fold is emitted only when its test window is full. Training data always precedes the test data."""
     if train_min <= 0 or test_size <= 0 or embargo < 0: raise ValueError("invalid walk-forward parameters")
-    step = step or test_size
+    step = test_size if step is None else step
+    if step < test_size: raise ValueError("overlapping test windows are not allowed")
     folds = []
     t = train_min
     while t + embargo + test_size <= n:
@@ -115,11 +117,12 @@ class WalkForwardResult:
 
 def evaluate(rows: list[dict], *, horizon: int = 1, lookback: int = 24, train_min: int = 120,
              test_size: int = 40, step: int | None = None, embargo: int | None = None) -> WalkForwardResult:
+    if embargo is not None and embargo < horizon: raise ValueError("embargo must cover label horizon")
     X, y, idx = build_dataset(rows, horizon=horizon, lookback=lookback)
     folds = walk_forward(len(y), train_min=train_min, test_size=test_size, step=step,
                          embargo=horizon if embargo is None else embargo)
     if not folds: raise ValueError("not enough samples for a walk-forward evaluation")
-    res, all_y, all_p, all_prev = WalkForwardResult(), [], [], []
+    res, all_y, all_p, all_prev, all_majority = WalkForwardResult(), [], [], [], []
     for k, (tr, te) in enumerate(folds):
         Xtr, Xte = _standardise(X[tr], X[te])
         fit = fit_logistic(Xtr, y[tr])
@@ -128,7 +131,8 @@ def evaluate(rows: list[dict], *, horizon: int = 1, lookback: int = 24, train_mi
         res.folds.append({"fold": k, "train": [int(tr[0]), int(tr[-1])], "test": [int(te[0]), int(te[-1])],
                           "test_start_bar": int(idx[te[0]]), "test_end_bar": int(idx[te[-1]]),
                           "train_samples": int(len(tr)), "test_samples": int(len(te)), **m})
-        all_y.append(y[te]); all_p.append(p); all_prev.append(X[te][:, 0])
+        all_y.append(y[te]); all_p.append(p); all_prev.append(X[te][:, 0]); all_majority.append(np.full(len(te), float(y[tr].mean())))
     res.pooled = metrics(np.concatenate(all_y), np.concatenate(all_p))
     res.baselines = baselines(np.concatenate(all_y), np.concatenate(all_prev))
+    res.baselines["majority"] = metrics(np.concatenate(all_y), np.concatenate(all_majority))
     return res

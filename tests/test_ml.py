@@ -73,3 +73,16 @@ def test_real_dataset_walk_forward_runs_and_reports_baselines():
     assert set(res["baselines"]) == {"always_up", "majority", "previous_direction"}
     assert all(f["test_start_bar"] > f["train_samples"] for f in res["folds"])
     assert manifest["rows"] == len(rows)
+
+
+def test_rejects_short_embargo_and_overlapping_windows():
+    rows = _rows(400)
+    with pytest.raises(ValueError):
+        evaluate(rows, horizon=3, embargo=1)
+    with pytest.raises(ValueError):
+        evaluate(rows, test_size=40, step=20)
+    X, y, _ = build_dataset(rows)
+    folds = walk_forward(len(y))
+    expected = metrics(np.concatenate([y[te] for tr, te in folds]),
+                       np.concatenate([np.full(len(te), y[tr].mean()) for tr, te in folds]))
+    assert evaluate(rows).baselines["majority"] == expected

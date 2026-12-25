@@ -168,6 +168,18 @@ class SQLiteStore(AppendOnlyStore):
         with self._lock:
             row = self.db.execute("SELECT detail FROM audit_log WHERE action='mode_state' ORDER BY seq DESC LIMIT 1").fetchone()
             return row[0] if row else None
+    def append_chained_receipt(self, build):
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute("SELECT body FROM receipts ORDER BY seq DESC LIMIT 1").fetchone()
+                receipt = build(json.loads(row[0]) if row else None)
+                self.db.execute(INSERTS["receipts"], (receipt["ts"], receipt["receipt_id"], json.dumps(receipt, sort_keys=True), self.run_id))
+                self.db.commit()
+                return receipt
+            except BaseException:
+                self.db.rollback()
+                raise
     def receipts(self):
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT body FROM receipts ORDER BY seq")]
@@ -184,12 +196,14 @@ class SQLiteStore(AppendOnlyStore):
     def try_acquire_lease(self, name, owner, ttl_ms, now_ms):
         params = (_iso(now_ms), name, owner, name, int(ttl_ms), now_ms + int(ttl_ms), self.run_id,
                   name, name, now_ms, owner)
-        try: ok = self._try(_ACQUIRE, params)
-        except sqlite3.IntegrityError: return None          # another caller took the same token first
-        if not ok: return None
         with self._lock:
-            row = self.db.execute("SELECT MAX(token) FROM leases WHERE name=?", (name,)).fetchone()
-        return int(row[0]) if row and row[0] is not None else None
+            try:
+                row = self.db.execute(_ACQUIRE + " RETURNING token", params).fetchone()
+                self.db.commit()
+            except sqlite3.IntegrityError:
+                self.db.rollback()
+                return None
+        return int(row[0]) if row else None
     def try_renew_lease(self, name, owner, token, ttl_ms, now_ms):
         return self._try(_RENEW, (_iso(now_ms), name, owner, int(token), int(ttl_ms), now_ms + int(ttl_ms),
                                   "renew", self.run_id, name, name, int(token), owner, now_ms))
@@ -260,6 +274,13 @@ class PostgresStore(AppendOnlyStore):
         with self._lock:
             row = self.db.execute("SELECT detail FROM audit_log WHERE action='mode_state' ORDER BY seq DESC LIMIT 1").fetchone()
             return row[0] if row else None
+    def append_chained_receipt(self, build):
+        with self._lock, self.db.transaction():
+            self.db.execute("LOCK TABLE receipts IN SHARE ROW EXCLUSIVE MODE")
+            row = self.db.execute("SELECT body FROM receipts ORDER BY seq DESC LIMIT 1").fetchone()
+            receipt = build(json.loads(row[0]) if row else None)
+            self.db.execute(INSERTS["receipts"].replace("?", "%s"), (receipt["ts"], receipt["receipt_id"], json.dumps(receipt, sort_keys=True), self.run_id))
+            return receipt
     def receipts(self):
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT body FROM receipts ORDER BY seq").fetchall()]
@@ -275,19 +296,23 @@ class PostgresStore(AppendOnlyStore):
         params = (_iso(now_ms), name, owner, name, int(ttl_ms), now_ms + int(ttl_ms), self.run_id,
                   name, name, now_ms, owner)
         sql = _ACQUIRE + " ON CONFLICT (name, token) WHERE kind = 'acquire' DO NOTHING RETURNING token"
-        with self._lock:
+        with self._lock, self.db.transaction():
+            self.db.execute("SELECT pg_advisory_xact_lock(727002)")
             row = self._pg(sql, params).fetchone()
         return int(row[0]) if row else None
     def try_renew_lease(self, name, owner, token, ttl_ms, now_ms):
-        with self._lock:
+        with self._lock, self.db.transaction():
+            self.db.execute("SELECT pg_advisory_xact_lock(727002)")
             return self._pg(_RENEW, (_iso(now_ms), name, owner, int(token), int(ttl_ms), now_ms + int(ttl_ms),
                                      "renew", self.run_id, name, name, int(token), owner, now_ms)).rowcount == 1
     def try_release_lease(self, name, owner, token, now_ms):
-        with self._lock:
+        with self._lock, self.db.transaction():
+            self.db.execute("SELECT pg_advisory_xact_lock(727002)")
             return self._pg(_RENEW, (_iso(now_ms), name, owner, int(token), 0, 0, "release", self.run_id,
                                      name, name, int(token), owner, now_ms)).rowcount == 1
     def append_order_event_if_lease(self, order_id, event, detail, lease_name, token, now_ms):
-        with self._lock:
+        with self._lock, self.db.transaction():
+            self.db.execute("SELECT pg_advisory_xact_lock(727002)")
             return self._pg(_FENCED_EVENT, (_iso(now_ms), order_id, event, json.dumps(detail, sort_keys=True, default=str),
                                             int(token), self.run_id, lease_name, lease_name, int(token), now_ms)).rowcount == 1
 

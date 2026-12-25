@@ -15,7 +15,7 @@ def test_index_has_the_workspace_strip_and_the_page_switcher():
                    'role="dialog"', 'aria-modal="true"', 'aria-label="Workspace status"'):
         assert needle in html, needle
     # the strip sits between the nav and the page header, so every page renders it
-    assert html.index('id="wsbar"') < html.index('<header id="hdr">') < html.index('<div id="page">')
+    assert html.index('id="wsbar"') < html.index('<header id="hdr">') < html.index('<main id="page" tabindex="-1">')
     assert html.index('id="cmdk"') < html.index('<script src="/static/app.js">')
 
 

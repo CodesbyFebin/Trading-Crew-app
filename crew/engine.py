@@ -322,12 +322,12 @@ class CrewSystem:
             self.result["archive_sha256"] = await self.reg["S50"].run(lambda: hashlib.sha256(json.dumps(
                 {t: self.store.rows(t) for t in ("trace","ledger","risk_events","audit_log")}, default=str).encode()).hexdigest())
         asyncio.run(tail())
-        self.result["receipts"] = self._emit_receipts(d4)
+        self.result["receipts"] = self._emit_receipts(d4, syn)
         self.result["agents_invoked"] = sorted(a.agent_id for a in self.reg.all() if a.calls)
         self._remember()
         return self.result
 
-    def _emit_receipts(self, d4: dict) -> dict:
+    def _emit_receipts(self, d4: dict, syn: dict) -> dict:
         """One signed crew-proof/v1 receipt per D4 decision: every paper fill and every risk veto.
         No signing key configured means no receipts (reported as NOT_CONFIGURED, never faked)."""
         if self.proof is None: return {"status": "NOT_CONFIGURED", "count": 0}
@@ -335,8 +335,8 @@ class CrewSystem:
         mkt, policy = str(d4.get("source_sha256", "")), self.limits.sha256
         mode = self.result.get("mode", self.modes.mode.value)
         def h(obj) -> str: return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+        n = 0
         try:
-            n = 0
             for f in d4.get("fill_log", []):
                 self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
                                   policy_hash=policy, risk_decision="APPROVED",
@@ -345,9 +345,24 @@ class CrewSystem:
             for v in d4.get("vetoes", []):
                 self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
                                   policy_hash=policy, risk_decision="VETOED", order_intent_hash=h(v)); n += 1
+            for ticket in self.main.tickets.values():
+                for previous_state, state, reason in ticket.history:
+                    if state not in ("REJECTED", "VETOED", "FAILED", "EXPIRED"):
+                        continue
+                    self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
+                                      policy_hash=policy, risk_decision="REJECTED" if state == "REJECTED" else "VETOED",
+                                      order_intent_hash=h({"ticket": ticket.ticket_id, "state": state, "reason": reason, "previous_state": previous_state})); n += 1
+            for desk, rows in syn.items():
+                fixture = {"D1": "d1_prediction_markets.json", "D2": "d2_filings.json", "D3": "d3_tokens.json"}[desk]
+                digest = hashlib.sha256((ROOT / "fixtures" / fixture).read_bytes()).hexdigest()
+                for row in rows:
+                    # Research-only decisions cannot imply execution approval.
+                    self.proof.append(execution_mode="REPLAY", strategy_version=desk.lower()+"-research-v1",
+                                      market_data_hash=digest, policy_hash=policy, risk_decision="PENDING",
+                                      order_intent_hash=h(row)); n += 1
             return {"status": "EMITTED", "count": n}
         except Exception as e:      # never hide a failure: the run records it and the API reports it
-            return {"status": "FAILED", "count": 0, "error": f"{type(e).__name__}: {e}"}
+            return {"status": "FAILED", "count": n, "error": f"{type(e).__name__}: {e}"}
 
     def _remember(self):
         """Deterministic agents record what they measured into the single shared memory (no LLM involved)."""

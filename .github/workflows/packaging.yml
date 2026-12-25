@@ -2,6 +2,8 @@ name: packaging
 # Builds desktop (.exe, .deb) and Android viewer (.apk) release artifacts.
 # Runs on manual dispatch and on version tags. A GitHub Release is created ONLY when a v* tag is pushed.
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   push:
     tags: ["v*"]
@@ -15,10 +17,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5
         with: { python-version: "3.13" }
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.lock
       - run: python -m pytest -q tests
       - run: python scripts/run_drills.py
   deb:
+    permissions: {contents: read, id-token: write, attestations: write}
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -39,9 +42,12 @@ jobs:
           test "$(stat -c %a /tmp/crewhome/tokens.json)" = "600"
       - name: Stable asset name
         run: cp dist/*.deb dist/trading-crew-linux-amd64.deb && (cd dist && sha256sum trading-crew-linux-amd64.deb > trading-crew-linux-amd64.deb.sha256)
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with: {subject-path: "dist/trading-crew-linux-amd64.deb"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with: { name: deb, path: "dist/trading-crew-linux-amd64.deb*" }
   exe:
+    permissions: {contents: read, id-token: write, attestations: write}
     needs: test
     runs-on: windows-latest
     steps:
@@ -66,9 +72,12 @@ jobs:
         run: |
           Copy-Item dist\trading-crew.exe dist\trading-crew-windows-x64.exe
           Get-FileHash dist\trading-crew-windows-x64.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  trading-crew-windows-x64.exe" } | Out-File -Encoding ascii dist\trading-crew-windows-x64.exe.sha256
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with: {subject-path: "dist/trading-crew-windows-x64.exe"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with: { name: exe, path: "dist/trading-crew-windows-x64.exe*" }
   apk:
+    permissions: {contents: read, id-token: write, attestations: write}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
@@ -82,6 +91,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947   # v4
         with: { gradle-version: "8.7" }
       - name: Optional release keystore from repo secrets (owner adds them; never committed)
+        if: startsWith(github.ref, 'refs/tags/v')
         env: { KS_B64: "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" }
         run: |
           if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"; echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"; fi
@@ -95,6 +105,8 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then gradle --no-daemon assembleRelease; cp app/build/outputs/apk/release/app-release.apk ../trading-crew-viewer.apk
           else gradle --no-daemon assembleDebug; cp app/build/outputs/apk/debug/app-debug.apk ../trading-crew-viewer.apk; fi
           cd .. && sha256sum trading-crew-viewer.apk > trading-crew-viewer.apk.sha256
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with: {subject-path: "trading-crew-viewer.apk"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with: { name: apk, path: "trading-crew-viewer.apk*" }
   release:
