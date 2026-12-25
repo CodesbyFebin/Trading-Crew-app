@@ -96,9 +96,14 @@ decision, approval id, order-intent hash, execution-receipt hash, the previous r
 an Ed25519 signature over the canonical body. Receipts chain by hash; `verify_chain()` and the standalone
 `scripts/verify_receipts.py receipts.jsonl keyring.json` detect an edited field, a removed link, a re-ordered chain, a
 retired or an unknown key. `scripts/new_proof_key.py` writes the private key (mode 600) outside the repository and adds
-only the public half to the keyring, so verification needs no secret; rotating to a new `key_id` leaves old receipts
-verifiable until that key id is retired. The primitives, keyring, verifier and tests exist; the paper engine does not
-emit receipts yet.
+only the public half to the keyring, so verification needs no secret. A key id is immutable and has a status: `retired`
+stops signing but keeps old receipts verifiable, `revoked` makes every receipt signed by it fail verification. Chain-head
+checkpoints (`make_checkpoint`, `verify_checkpoint`) are signed anchors stored apart from the receipt log: without one a
+chain with its last receipts removed is still a valid, shorter chain, with one the truncation is reported.
+
+With `CREW_PROOF_KEY_HEX`, `CREW_PROOF_KEY_ID` and `CREW_PROOF_KEYRING` set, the paper engine signs one receipt for every
+D4 paper fill and every risk veto and appends it to the append-only `receipts` table; `GET /api/receipts` returns the
+chain and its verification. Without a key nothing is emitted (`status: NOT_CONFIGURED`) — no placeholder receipts.
 
 ![Risk Console](assets/risk_console.png)
 

@@ -197,9 +197,14 @@ decision, approval id, order-intent hash, execution-receipt hash, the previous r
 an Ed25519 signature over the canonical body. Receipts chain by hash; `verify_chain()` and the standalone
 `scripts/verify_receipts.py receipts.jsonl keyring.json` detect an edited field, a removed link, a re-ordered chain, a
 retired or an unknown key. `scripts/new_proof_key.py` writes the private key (mode 600) outside the repository and adds
-only the public half to the keyring, so verification needs no secret; rotating to a new `key_id` leaves old receipts
-verifiable until that key id is retired. The primitives, keyring, verifier and tests exist; the paper engine does not
-emit receipts yet.
+only the public half to the keyring, so verification needs no secret. A key id is immutable and has a status: `retired`
+stops signing but keeps old receipts verifiable, `revoked` makes every receipt signed by it fail verification. Chain-head
+checkpoints (`make_checkpoint`, `verify_checkpoint`) are signed anchors stored apart from the receipt log: without one a
+chain with its last receipts removed is still a valid, shorter chain, with one the truncation is reported.
+
+With `CREW_PROOF_KEY_HEX`, `CREW_PROOF_KEY_ID` and `CREW_PROOF_KEYRING` set, the paper engine signs one receipt for every
+D4 paper fill and every risk veto and appends it to the append-only `receipts` table; `GET /api/receipts` returns the
+chain and its verification. Without a key nothing is emitted (`status: NOT_CONFIGURED`) — no placeholder receipts.
 
 ---
 
@@ -705,6 +710,8 @@ Set `CREW_LIVE_MARKET_DATA=true` (default) to enable the read-only Binance Spot 
 The feed is available at authenticated `GET /api/market-data`, `GET /api/market-data/candles`, and `WS /ws/market_data`. Its values are isolated from D4's replay engine, risk checks, fills and accounting. A connected price feed does **not** mean live trading, a verified strategy edge, or live portfolio data. Set `CREW_LIVE_MARKET_DATA=false` to disable it.
 
 Current execution-gate evidence and blockers are recorded in [`reports/LIVE_GATES.md`](reports/LIVE_GATES.md). The public feed is qualified for display only; it does not make the application live-trading ready.
+
+For research, `scripts/fetch_binance_klines.py` pages the same public kline endpoint into `datasets/<symbol>-<interval>-<start>_<end>/` (JSONL rows + `manifest.json` with the row sha256, count, time range and QA counters). This sandbox blocks the exchange hosts, so the supported path is the `dataset` GitHub Actions workflow (workflow_dispatch), which runs the same script and uploads the directory as an artifact. `crew/datasets.py` recomputes the hash on load and refuses a file that no longer matches its manifest.
 
 ## Project layout
 ```
