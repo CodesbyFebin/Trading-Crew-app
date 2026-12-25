@@ -34,7 +34,7 @@ class ProofError(Exception):
 
 
 def _canonical(obj: Any) -> bytes:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
 
 
 def body_of(receipt: dict) -> dict:
@@ -87,7 +87,10 @@ class KeyRing:
 
     def add(self, key_id: str, public_key_hex: str) -> None:
         if not key_id: raise ProofError("key_id is required")
-        _public_key(public_key_hex); self.keys[key_id] = public_key_hex
+        _public_key(public_key_hex)
+        if key_id in self.keys and self.keys[key_id] != public_key_hex:
+            raise ProofError("key identity cannot be replaced")
+        self.keys[key_id] = public_key_hex
 
     def retire(self, key_id: str) -> None:
         self.keys.pop(key_id, None)
@@ -135,6 +138,12 @@ def sign_receipt(receipt: dict, private_key_hex: str, key_id: str) -> dict:
 
 def verify_receipt(receipt: dict, keyring: KeyRing) -> tuple[bool, str]:
     if not isinstance(receipt, dict): return False, "receipt is not an object"
+    if set(receipt) != set(BODY_FIELDS) | {"signature"}: return False, "unexpected or missing receipt fields"
+    if any(not isinstance(receipt[f], str) for f in BODY_FIELDS): return False, "receipt fields must be strings"
+    try:
+        ts = datetime.fromisoformat(receipt["ts"])
+        if ts.utcoffset() is None: return False, "timestamp must be timezone aware"
+    except ValueError: return False, "invalid timestamp"
     try: body = body_of(receipt)
     except ProofError as e: return False, str(e)
     if body["schema"] != SCHEMA: return False, f"unknown schema {body['schema']!r}"
@@ -158,7 +167,7 @@ def verify_chain(receipts: Iterable[dict], keyring: KeyRing) -> dict:
         if not ok: errors.append(f"receipt {i}: {why}"); prev_hash = None; continue
         if r.get("previous_receipt_hash") != (prev_hash if prev_hash is not None else GENESIS):
             errors.append(f"receipt {i}: previous_receipt_hash does not match the receipt before it (chain break)")
-        ts = str(r.get("ts", ""))
+        ts = datetime.fromisoformat(r["ts"]).astimezone(timezone.utc)
         if prev_ts is not None and ts < prev_ts: errors.append(f"receipt {i}: timestamp goes backwards")
         prev_ts = ts
         prev_hash = receipt_hash(r)
