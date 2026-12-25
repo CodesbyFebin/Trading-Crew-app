@@ -136,3 +136,11 @@ section.cr{grid-column:span 3;background:#000;border:1px solid #333;border-radiu
 .cmdk-box li.none{color:#6f6f9a;cursor:default}
 .cmdk-hint{font-size:11px;color:#6f6f9a;padding:6px 12px;border-top:1px solid #2a1f55}
 @media (max-width:900px){.wsbar{padding:6px 8px}.wschip{font-size:10px;padding:2px 6px}.cmdkbtn{margin-left:0}}
+
+/* narrow screens (desktop-emulated and mobile): tables scroll inside the page, the crew grid reflows */
+@media (max-width: 900px){
+  #page table{display:block;overflow-x:auto;max-width:100%}
+  #page .tc-table{display:block;overflow-x:auto;max-width:100%}
+  .pool{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width: 480px){.pool{grid-template-columns:minmax(0,1fr)}}

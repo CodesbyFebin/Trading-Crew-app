@@ -50,7 +50,7 @@ def test_sphere_skin_renders_real_numbers(server):
     with pw.sync_playwright() as p:
         b = getattr(p, BROWSER).launch(); pg = b.new_page(viewport={"width": 1680, "height": 1050}); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.goto(server); pg.wait_for_selector("#tk"); pg.fill("#tk", TOK); pg.click("#tb")
+        pg.goto(server + "#Control%20Room"); pg.wait_for_selector("#tk"); pg.fill("#tk", TOK); pg.click("#tb")
         pg.wait_for_selector(".skb[data-skin=sphere]"); pg.click(".skb[data-skin=sphere]"); pg.wait_for_selector(".sph .sphbig")
         assert pg.inner_text(".sphbig") == "24" and "34 STATES" in pg.inner_text(".sphlbl")
         assert "EXECUTION NOT CONFIGURED" in pg.inner_text(".sph") and "-3.6518" in pg.inner_text(".sphflows")
@@ -63,7 +63,8 @@ def test_sphere_skin_renders_real_numbers(server):
         assert not errs, errs; b.close()
 
 def _login(pg, server):
-    pg.goto(server); pg.wait_for_selector("#tk"); pg.fill("#tk", TOK); pg.click("#tb")
+    # the skin switcher and the three desk skins live on the Control Room page; sign in there
+    pg.goto(server + "#Control%20Room"); pg.wait_for_selector("#tk"); pg.fill("#tk", TOK); pg.click("#tb")
 
 def test_grok_desk_default_real_numbers_and_theme(server):
     with pw.sync_playwright() as p:
