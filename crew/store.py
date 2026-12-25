@@ -12,16 +12,19 @@ TABLES = {
  "ledger": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, mode TEXT, ticket_id TEXT, kind TEXT, amount TEXT, fee TEXT, memo TEXT, run_id TEXT NOT NULL",
  "risk_events": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, ticket_id TEXT, reason TEXT, severity TEXT, run_id TEXT NOT NULL",
  "audit_log": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, actor TEXT, action TEXT, detail TEXT, run_id TEXT NOT NULL",
+ "receipts": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, receipt_id TEXT, body TEXT, run_id TEXT NOT NULL",
 }
 COLS = {"trace": ["trace_id","ts","ticket_id","agent_id","crew","stage","msg_type","content","evidence","confidence"],
         "ledger": ["seq","ts","mode","ticket_id","kind","amount","fee","memo"],
-        "risk_events": ["seq","ts","kind","ticket_id","reason","severity"], "audit_log": ["seq","ts","actor","action","detail"]}
+        "risk_events": ["seq","ts","kind","ticket_id","reason","severity"], "audit_log": ["seq","ts","actor","action","detail"],
+        "receipts": ["seq","ts","receipt_id","body"]}
 INSERT_COLS = {"trace": COLS["trace"], "ledger": ["mode","ticket_id","kind","amount","fee","memo"],
-               "risk_events": ["ts","kind","ticket_id","reason","severity"], "audit_log": ["actor","action","detail"]}
+               "risk_events": ["ts","kind","ticket_id","reason","severity"], "audit_log": ["actor","action","detail"],
+               "receipts": ["ts","receipt_id","body"]}
 # Table and column names below are the fixed literals of TABLES/COLS/INSERT_COLS in this module;
 # values always travel as bound parameters.
 INSERTS = {t: f"INSERT INTO {t}({','.join(c + ['run_id'])}) VALUES ({','.join(['?']*(len(c)+1))})" for t, c in INSERT_COLS.items()}  # nosec B608
-ORDER = {"trace": "rowid", "ledger": "seq", "risk_events": "seq", "audit_log": "seq"}
+ORDER = {"trace": "rowid", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq"}
 LEGACY_RUN = "legacy"
 _INIT_LOCK = threading.Lock()
 
@@ -52,6 +55,13 @@ class AppendOnlyStore(abc.ABC):
         self._insert("risk_events", (e.ts.isoformat(), e.kind, e.ticket_id, e.reason, e.severity))
     def audit(self, actor, action, detail=""):
         self._insert("audit_log", (actor, action, detail))
+    def append_receipt(self, receipt: dict) -> None:
+        """Append one crew-proof/v1 receipt to the global receipt log (append-only, across runs)."""
+        self._insert("receipts", (receipt.get("ts", ""), receipt.get("receipt_id", ""), json.dumps(receipt, sort_keys=True)))
+    @abc.abstractmethod
+    def receipts(self) -> list[str]:
+        """Every stored receipt body in append order, across all runs (the chain is global)."""
+        ...
     def net_pnl(self, mode) -> Decimal:
         return sum((Decimal(r[5]) - Decimal(r[6]) for r in self.rows("ledger") if r[2] == mode), Decimal(0))
 
@@ -94,9 +104,12 @@ class SQLiteStore(AppendOnlyStore):
         with self._lock:
             row = self.db.execute("SELECT detail FROM audit_log WHERE action='mode_state' ORDER BY seq DESC LIMIT 1").fetchone()
             return row[0] if row else None
+    def receipts(self):
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT body FROM receipts ORDER BY seq")]
 
 PG_TABLES = {t: c.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY") for t, c in TABLES.items()}
-PG_ORDER = {"trace": "ts, trace_id", "ledger": "seq", "risk_events": "seq", "audit_log": "seq"}
+PG_ORDER = {"trace": "ts, trace_id", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq"}
 class PostgresStore(AppendOnlyStore):
     """Real psycopg 3 adapter. Append-only enforced server-side by a trigger that raises on UPDATE/DELETE."""
     backend = "postgres"
@@ -147,6 +160,9 @@ class PostgresStore(AppendOnlyStore):
         with self._lock:
             row = self.db.execute("SELECT detail FROM audit_log WHERE action='mode_state' ORDER BY seq DESC LIMIT 1").fetchone()
             return row[0] if row else None
+    def receipts(self):
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT body FROM receipts ORDER BY seq").fetchall()]
 
 def make_store(sqlite_path=":memory:", run_id: str | None = None) -> AppendOnlyStore:
     """DATABASE_URL (postgres://...) selects Postgres; otherwise SQLite. URL comes from env/.env only."""

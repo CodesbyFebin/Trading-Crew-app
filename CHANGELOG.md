@@ -1,6 +1,16 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC1 risk edge cases, RC4 receipt hardening + integration, RC2 dataset tooling)
+### Added (this round)
+- Receipts are emitted per decision: `CrewSystem(proof=ReceiptLog)` signs one `crew-proof/v1` receipt for every D4 paper fill and every risk veto into the append-only `receipts` table; `GET /api/receipts` returns the chain and its verification. No key configured -> `NOT_CONFIGURED`, never a placeholder.
+- `crew.proof`: chain-head checkpoints (`make_checkpoint`/`verify_checkpoint`) detect a truncated or rewritten chain; key statuses `active`/`retired`/`revoked` (retire keeps history verifiable, revoke invalidates it); key ids are immutable, validated and a revoked key cannot be reactivated; `ReceiptLog` appends and verifies the chain across runs.
+- `crew/datasets.py` + `scripts/fetch_binance_klines.py` + `.github/workflows/dataset.yml`: reproducible public kline datasets with a sha256 manifest and QA counters (fetch runs on a GitHub runner; exchange hosts are blocked in this sandbox).
+- Regression tests for the three risk-engine edge cases (shutdown race, worker startup failure, invalid timeout) and the receipt hardening.
+### Fixed (this round)
+- `crew/risk.py` rechecks `_closed` after the worker returns, fails closed when the worker cannot start, and rejects NaN/infinite/negative/zero/non-numeric timeouts (commits 7ea1537, with tests added here).
+- `crew/proof.py` rejects unsigned extra fields, non-UTC timestamps, non-finite JSON values and malformed key ids (commit 896b086, with tests added here).
+
 ## [Unreleased] - 2026-12-26 (RC1 audit + RC4 receipts)
 ### Fixed
 - `crew/risk.py`: every `RiskEngine` started a daemon `risk-check` thread that never exited. The suite leaked 81 of them, and under a 1.6 GB memory limit thread creation then failed (`RuntimeError: can't start new thread`) — the cause of the intermittent `test_two_concurrent_runs_sqlite_file` failure. The worker now exits after `IDLE_EXIT_S` idle seconds and is restarted on the next check; `shutdown()` stops it and later checks fail closed.

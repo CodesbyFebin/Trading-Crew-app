@@ -26,8 +26,10 @@ START_EQUITY = D("10000")
 
 class CrewSystem:
     def __init__(self, db=":memory:", fast=20, slow=60, slope=D("0.0001"), store: AppendOnlyStore | None = None,
-                 memory: SharedMemory | None = None, eval_start_ts: int | None = None, eval_end_ts: int | None = None):
+                 memory: SharedMemory | None = None, eval_start_ts: int | None = None, eval_end_ts: int | None = None,
+                 proof=None):
         self.fast, self.slow, self.slope = fast, slow, D(str(slope))
+        self.proof = proof          # crew.proof.ReceiptLog, or None when no signing key is configured
         if eval_start_ts is not None and eval_end_ts is not None and eval_start_ts > eval_end_ts:
             raise ValueError("evaluation window start must not exceed end")
         self.eval_start_ts, self.eval_end_ts = eval_start_ts, eval_end_ts
@@ -320,9 +322,32 @@ class CrewSystem:
             self.result["archive_sha256"] = await self.reg["S50"].run(lambda: hashlib.sha256(json.dumps(
                 {t: self.store.rows(t) for t in ("trace","ledger","risk_events","audit_log")}, default=str).encode()).hexdigest())
         asyncio.run(tail())
+        self.result["receipts"] = self._emit_receipts(d4)
         self.result["agents_invoked"] = sorted(a.agent_id for a in self.reg.all() if a.calls)
         self._remember()
         return self.result
+
+    def _emit_receipts(self, d4: dict) -> dict:
+        """One signed crew-proof/v1 receipt per D4 decision: every paper fill and every risk veto.
+        No signing key configured means no receipts (reported as NOT_CONFIGURED, never faked)."""
+        if self.proof is None: return {"status": "NOT_CONFIGURED", "count": 0}
+        strategy = f"d4-ema{self.fast}/{self.slow}-slope{self.slope}"
+        mkt, policy = str(d4.get("source_sha256", "")), self.limits.sha256
+        mode = self.result.get("mode", self.modes.mode.value)
+        def h(obj) -> str: return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+        try:
+            n = 0
+            for f in d4.get("fill_log", []):
+                self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
+                                  policy_hash=policy, risk_decision="APPROVED",
+                                  order_intent_hash=h({k: f[k] for k in ("ts", "symbol", "side", "qty", "px") if k in f}),
+                                  execution_receipt_hash=h(f)); n += 1
+            for v in d4.get("vetoes", []):
+                self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
+                                  policy_hash=policy, risk_decision="VETOED", order_intent_hash=h(v)); n += 1
+            return {"status": "EMITTED", "count": n}
+        except Exception as e:      # never hide a failure: the run records it and the API reports it
+            return {"status": "FAILED", "count": 0, "error": f"{type(e).__name__}: {e}"}
 
     def _remember(self):
         """Deterministic agents record what they measured into the single shared memory (no LLM involved)."""

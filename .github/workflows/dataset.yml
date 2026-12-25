@@ -1,0 +1,33 @@
+name: dataset
+# Fetches a public Binance Spot kline dataset where the network is open (a GitHub runner) and uploads
+# it with its provenance manifest as a workflow artifact. Public data only: no API key, no account
+# or order endpoint, no hosting cost. The dataset is an artifact, never committed to the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      symbol: {description: "Binance Spot symbol", required: true, default: "BTCUSDT"}
+      interval: {description: "1m 5m 15m 1h 4h 1d", required: true, default: "1h"}
+      start: {description: "UTC start date (YYYY-MM-DD)", required: true, default: "2025-01-01"}
+      end: {description: "UTC end date (YYYY-MM-DD)", required: true, default: "2025-02-01"}
+permissions: {contents: read}
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5
+        with: {python-version: "3.13"}
+      - run: pip install -r requirements.lock
+      - name: fetch klines and write the manifest
+        env:
+          SYMBOL: ${{ inputs.symbol }}
+          INTERVAL: ${{ inputs.interval }}
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+        run: |
+          OUT="datasets/${SYMBOL}-${INTERVAL}-${START}_${END}"
+          python scripts/fetch_binance_klines.py --symbol "$SYMBOL" --interval "$INTERVAL" --start "$START" --end "$END" --out "$OUT"
+          cat "$OUT/manifest.json"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        with: {name: "dataset-${{ inputs.symbol }}-${{ inputs.interval }}", path: "${{ env.OUT }}"}

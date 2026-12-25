@@ -12,7 +12,7 @@ retired key id can be dropped from the keyring to make every receipt signed by i
 """
 from __future__ import annotations
 
-import hashlib, json, uuid
+import hashlib, json, re, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -25,6 +25,8 @@ GENESIS = ""
 BODY_FIELDS = ("schema", "receipt_id", "ts", "execution_mode", "strategy_version", "market_data_hash",
                "policy_hash", "risk_decision", "approval_id", "order_intent_hash",
                "execution_receipt_hash", "previous_receipt_hash", "key_id", "signature_algorithm")
+KEY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+KEY_STATUSES = ("active", "retired", "revoked")
 EXECUTION_MODES = ("REPLAY", "PAPER", "LIVE_APPROVAL", "LIVE_AUTO")
 RISK_DECISIONS = ("APPROVED", "REJECTED", "VETOED", "KILLED", "PENDING")
 
@@ -73,35 +75,71 @@ def _private_key(hex_key: str):
 
 
 class KeyRing:
-    """key_id -> public key hex. File format: {"k1": "<64 hex chars>", ...}."""
-    def __init__(self, keys: dict[str, str] | None = None):
-        self.keys: dict[str, str] = dict(keys or {})
-        for k, v in self.keys.items(): _public_key(v)      # reject malformed keys at load time
+    """key_id -> public key hex, plus a status per key id.
+
+    status: "active"   - signs new receipts and verifies old ones
+            "retired"  - no longer signs; old receipts keep verifying
+            "revoked"  - compromised: every receipt signed by it fails verification
+    File format: {"k1": "<64 hex chars>"} (legacy, treated as active) or
+    {"k1": {"public_key": "<64 hex chars>", "status": "active"}}. A key id is immutable: its public
+    key can never be replaced, and a revoked key id cannot be resurrected.
+    """
+    def __init__(self, keys: dict | None = None):
+        self.keys: dict[str, str] = {}
+        self.status: dict[str, str] = {}
+        for k, v in (keys or {}).items():
+            if isinstance(v, dict): self.add(k, v.get("public_key", ""), status=v.get("status", "active"))
+            else: self.add(k, v)
+
+    @staticmethod
+    def _check_id(key_id) -> str:
+        if not isinstance(key_id, str) or not KEY_ID_RE.match(key_id):
+            raise ProofError("key_id must match [A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+        return key_id
 
     @classmethod
     def load(cls, path: str | Path) -> "KeyRing":
         return cls(json.loads(Path(path).read_text()))
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps(self.keys, indent=1, sort_keys=True))
+        blob = {k: {"public_key": v, "status": self.status.get(k, "active")} for k, v in self.keys.items()}
+        Path(path).write_text(json.dumps(blob, indent=1, sort_keys=True))
 
-    def add(self, key_id: str, public_key_hex: str) -> None:
-        if not key_id: raise ProofError("key_id is required")
+    def add(self, key_id: str, public_key_hex: str, status: str = "active") -> None:
+        self._check_id(key_id)
         _public_key(public_key_hex)
-        if key_id in self.keys and self.keys[key_id] != public_key_hex:
-            raise ProofError("key identity cannot be replaced")
-        self.keys[key_id] = public_key_hex
+        if status not in KEY_STATUSES: raise ProofError(f"unknown key status {status!r}")
+        if key_id in self.keys:
+            if self.keys[key_id] != public_key_hex: raise ProofError("key identity cannot be replaced")
+            if self.status.get(key_id) == "revoked" and status != "revoked": raise ProofError("a revoked key cannot be reactivated")
+            return
+        self.keys[key_id] = public_key_hex; self.status[key_id] = status
 
     def retire(self, key_id: str) -> None:
-        self.keys.pop(key_id, None)
+        """Stop signing with this key. Receipts it already signed keep verifying."""
+        self._check_id(key_id)
+        if key_id not in self.keys: raise ProofError(f"unknown key_id {key_id!r}")
+        if self.status.get(key_id) == "revoked": raise ProofError("a revoked key cannot be retired")
+        self.status[key_id] = "retired"
+
+    def revoke(self, key_id: str) -> None:
+        """Key is compromised: every receipt signed by it fails verification."""
+        self._check_id(key_id)
+        if key_id not in self.keys: raise ProofError(f"unknown key_id {key_id!r}")
+        self.status[key_id] = "revoked"
+
+    def status_of(self, key_id: str) -> str | None:
+        return self.status.get(key_id) if key_id in self.keys else None
 
     def verify(self, key_id: str, message: bytes, signature_hex: str) -> bool:
         from cryptography.exceptions import InvalidSignature
+        if not isinstance(key_id, str) or not KEY_ID_RE.match(key_id): return False
         hex_key = self.keys.get(key_id)
-        if hex_key is None: return False
+        if hex_key is None or self.status.get(key_id) == "revoked": return False
+        if not isinstance(signature_hex, str): return False
         try:
             _public_key(hex_key).verify(bytes.fromhex(signature_hex), message); return True
-        except (InvalidSignature, ValueError): return False
+        except (InvalidSignature, ValueError, TypeError): return False
 
 
 # --- receipts ---------------------------------------------------------------------------------
@@ -152,16 +190,24 @@ def verify_receipt(receipt: dict, keyring: KeyRing) -> tuple[bool, str]:
     if body["risk_decision"] not in RISK_DECISIONS: return False, "unknown risk_decision"
     sig = receipt.get("signature")
     if not isinstance(sig, str) or not sig: return False, "missing signature"
-    if body["key_id"] not in keyring.keys: return False, f"unknown or retired key_id {body['key_id']!r}"
+    if not KEY_ID_RE.match(body["key_id"]): return False, "malformed key_id"
+    if body["key_id"] not in keyring.keys: return False, f"unknown key_id {body['key_id']!r}"
+    if keyring.status_of(body["key_id"]) == "revoked": return False, f"key_id {body['key_id']!r} is revoked"
     if not keyring.verify(body["key_id"], _canonical(body), sig): return False, "signature does not verify"
     return True, "ok"
 
 
-def verify_chain(receipts: Iterable[dict], keyring: KeyRing) -> dict:
-    """Verify signatures, chain links and timestamp order. Returns {"ok", "count", "errors"}."""
+def verify_chain(receipts: Iterable[dict], keyring: KeyRing, checkpoint: dict | None = None) -> dict:
+    """Verify signatures, chain links, timestamp order and (when given) a trusted chain-head checkpoint.
+
+    The checkpoint is what makes truncation detectable: without it a chain with its last receipts
+    removed is still a valid, shorter chain. The checkpoint is stored and trusted separately from
+    the receipt log (e.g. published, or held by the owner), so an attacker who can rewrite the log
+    cannot also rewrite the anchor."""
     errors: list[str] = []
+    items = list(receipts)
     prev_hash, prev_ts, n = GENESIS, None, 0
-    for i, r in enumerate(receipts):
+    for i, r in enumerate(items):
         n = i + 1
         ok, why = verify_receipt(r, keyring)
         if not ok: errors.append(f"receipt {i}: {why}"); prev_hash = None; continue
@@ -171,4 +217,76 @@ def verify_chain(receipts: Iterable[dict], keyring: KeyRing) -> dict:
         if prev_ts is not None and ts < prev_ts: errors.append(f"receipt {i}: timestamp goes backwards")
         prev_ts = ts
         prev_hash = receipt_hash(r)
+    if checkpoint is not None:
+        ok, why = verify_checkpoint(checkpoint, keyring)
+        if not ok: errors.append(f"checkpoint: {why}")
+        else:
+            want = int(checkpoint["count"])
+            if len(items) < want: errors.append(f"chain is shorter than the checkpoint ({len(items)} < {want}): truncated")
+            elif len(items) >= want:
+                ok_at, why_at = verify_receipt(items[want - 1], keyring)
+                got = receipt_hash(items[want - 1]) if ok_at else None
+                if got != checkpoint["head_hash"]:
+                    errors.append("chain head does not match the checkpoint (history rewritten)")
     return {"ok": not errors, "count": n, "errors": errors}
+
+
+# --- chain-head checkpoints --------------------------------------------------------------------
+
+CHECKPOINT_SCHEMA = "crew-proof-checkpoint/v1"
+CHECKPOINT_FIELDS = ("schema", "count", "head_hash", "ts", "key_id")
+
+
+def make_checkpoint(receipts: Iterable[dict], private_key_hex: str, key_id: str, ts: str | None = None) -> dict:
+    """Sign an anchor for the current chain head. Store it apart from the receipt log."""
+    items = list(receipts)
+    body = {"schema": CHECKPOINT_SCHEMA, "count": len(items),
+            "head_hash": receipt_hash(items[-1]) if items else GENESIS,
+            "ts": ts or datetime.now(timezone.utc).isoformat(), "key_id": key_id}
+    return {**body, "signature": _private_key(private_key_hex).sign(_canonical(body)).hex()}
+
+
+def verify_checkpoint(checkpoint: dict, keyring: KeyRing) -> tuple[bool, str]:
+    if not isinstance(checkpoint, dict): return False, "checkpoint is not an object"
+    if set(checkpoint) != set(CHECKPOINT_FIELDS) | {"signature"}: return False, "unexpected or missing checkpoint fields"
+    if checkpoint["schema"] != CHECKPOINT_SCHEMA: return False, "unknown checkpoint schema"
+    if not isinstance(checkpoint["count"], int) or isinstance(checkpoint["count"], bool) or checkpoint["count"] < 0:
+        return False, "checkpoint count must be a non-negative int"
+    if not isinstance(checkpoint["head_hash"], str) or not isinstance(checkpoint["key_id"], str):
+        return False, "checkpoint fields must be strings"
+    try:
+        ts = datetime.fromisoformat(checkpoint["ts"])
+        if ts.utcoffset() is None: return False, "checkpoint timestamp must be timezone aware"
+    except (ValueError, TypeError): return False, "invalid checkpoint timestamp"
+    body = {f: checkpoint[f] for f in CHECKPOINT_FIELDS}
+    if not keyring.verify(checkpoint["key_id"], _canonical(body), checkpoint.get("signature", "")):
+        return False, "checkpoint signature does not verify"
+    return True, "ok"
+
+
+# --- append-only receipt log --------------------------------------------------------------------
+
+class ReceiptLog:
+    """Appends signed receipts to the append-only store, chained across runs, and verifies them."""
+    def __init__(self, store, keyring: KeyRing, private_key_hex: str, key_id: str):
+        if keyring.status_of(key_id) != "active":
+            raise ProofError(f"signing key {key_id!r} is not active in the keyring")
+        self.store, self.keyring, self._key, self.key_id = store, keyring, private_key_hex, key_id
+
+    def receipts(self) -> list[dict]:
+        return [json.loads(b) for b in self.store.receipts()]
+
+    def head(self) -> str:
+        items = self.receipts()
+        return receipt_hash(items[-1]) if items else GENESIS
+
+    def append(self, **fields) -> dict:
+        receipt = sign_receipt(new_receipt(previous_receipt_hash=self.head(), **fields), self._key, self.key_id)
+        self.store.append_receipt(receipt)
+        return receipt
+
+    def checkpoint(self) -> dict:
+        return make_checkpoint(self.receipts(), self._key, self.key_id)
+
+    def verify(self, checkpoint: dict | None = None) -> dict:
+        return verify_chain(self.receipts(), self.keyring, checkpoint)

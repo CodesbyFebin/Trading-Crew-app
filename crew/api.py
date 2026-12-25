@@ -54,9 +54,23 @@ DRILLS: dict = {}; D5: dict = {}
 MEM: SharedMemory | None = None; ROUTER: LLMRouter | None = None; JEV: Jev | None = None
 LIVE_FEED: BinancePublicMarketFeed | None = None
 LIVE_FEED_ERROR: str | None = None
+PROOF = None            # crew.proof.ReceiptLog when a signing key is configured, else None
+PROOF_ERROR: str | None = None
 BOOT_READY = False
 H = Header(None)
 TOTP = Header(None, alias="X-TOTP")
+
+def _proof_log(store):
+    """Signed receipts need CREW_PROOF_KEY_HEX, CREW_PROOF_KEY_ID and CREW_PROOF_KEYRING; without them
+    no receipt is emitted (reported as NOT_CONFIGURED) — never a placeholder or a fake signature."""
+    key_hex, key_id, ring_path = (os.environ.get("CREW_PROOF_KEY_HEX", ""), os.environ.get("CREW_PROOF_KEY_ID", ""),
+                                  os.environ.get("CREW_PROOF_KEYRING", ""))
+    if not (key_hex and key_id and ring_path): return None, "receipt signing not configured (CREW_PROOF_KEY_HEX/ID/KEYRING)"
+    try:
+        from .proof import KeyRing, ReceiptLog
+        return ReceiptLog(store, KeyRing.load(ring_path), key_hex, key_id), None
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
 
 async def boot():
     global SYS, DRILLS, D5, MEM, ROUTER, JEV, BOOT_READY, LIVE_FEED, LIVE_FEED_ERROR
@@ -66,7 +80,9 @@ async def boot():
     if ledger_path != ":memory:" and not os.environ.get("DATABASE_URL", "").startswith(("postgres://", "postgresql://")):
         Path(ledger_path).parent.mkdir(parents=True, exist_ok=True)
     MEM = SharedMemory(mp); ROUTER = LLMRouter()
-    SYS = CrewSystem(store=make_store(sqlite_path=ledger_path), memory=MEM); await asyncio.to_thread(SYS.run_paper_day)
+    store = make_store(sqlite_path=ledger_path)
+    globals()["PROOF"], globals()["PROOF_ERROR"] = _proof_log(store)
+    SYS = CrewSystem(store=store, memory=MEM, proof=PROOF); await asyncio.to_thread(SYS.run_paper_day)
     p = ROOT/"reports"/"drills-latest.json"
     DRILLS = json.loads(p.read_text()) if p.exists() else {}
     try: D5 = {"replay": await asyncio.to_thread(desk_d5.replay), "gate0": desk_d5.GATE0, "sebi": desk_d5.sebi_gates(desk_d5.OwnerSignals())}
@@ -424,6 +440,18 @@ def approve(body: ApprIn, authorization: str | None = H, x_totp: str | None = TO
         rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons),
                               "evidence_digest": ev["digest"], "evidence": ev}
     SYS.approvals.append(rec); SYS.store.audit(r.value, "approval", f"{a.subject} {a.decision}"); return rec
+@app.get("/api/receipts")
+def receipts(authorization: str | None = H, limit: int = Query(200, ge=0, le=2000)):
+    """crew-proof/v1 receipts emitted for every paper decision, with a chain verification."""
+    auth(authorization, "view")
+    rows = [json.loads(b) for b in SYS.store.receipts()]
+    if PROOF is not None:
+        from .proof import verify_chain
+        check = verify_chain(rows, PROOF.keyring)
+    else:
+        check = {"ok": None, "count": len(rows), "errors": [PROOF_ERROR or "no signing key configured"]}
+    return jd({"count": len(rows), "verification": check, "receipts": rows[-limit:] if limit else [],
+               "status": "EMITTED" if PROOF is not None else "NOT_CONFIGURED"})
 @app.get("/api/audit")
 def audit(authorization: str | None = H): auth(authorization,"view"); return [list(r) for r in SYS.store.rows("audit_log")]
 
