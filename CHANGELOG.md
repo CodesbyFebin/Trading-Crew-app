@@ -1,6 +1,16 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC3 durable OMS, RC2 real dataset + walk-forward evaluation)
+### Added
+- `crew/oms.py`: event-sourced durable OMS (append-only `order_events`), idempotent `client_order_id` and `fill_id`, partial fills with weighted average price, lease fencing (`Lease`, monotonic token, `Fenced`), crash recovery from the log, `recover(query)` after a restart (leaves UNKNOWN on a failed query), `reconcile(venue_orders)` drift report, `TestnetVenue` adapter over the testnet-only client. `tests/test_oms.py`.
+- `crew/ml.py` + `scripts/train_eval.py`: causal features, h-bar label, embargoed expanding-window walk-forward, deterministic logistic-regression baseline, naive baselines, metrics (accuracy, log loss, Brier). `tests/test_ml.py`.
+- `research_data/BTCUSDT-1h-2025-01`: the real dataset produced by the dataset workflow (744 BTCUSDT hourly bars, Jan 2025, sha256 d1907df1024d6c75…, 0 gaps/duplicates); `reports/examples/ml-walkforward-example.json` is the evaluation run (pooled accuracy 0.466 vs 0.507 base rate; log loss 0.752 vs majority 0.693 — no edge demonstrated).
+- `numpy==2.5.5` pinned; `order_events` and `leases` tables in both stores.
+### Verified
+- Dataset workflow run 51856343101 succeeded on push; the artifact manifest sha256 matches a local recomputation.
+- Full suite with PostgreSQL: 331 passed, 3 skipped, 0 failed.
+
 ## [Unreleased] - 2026-12-26 (RC1 risk edge cases, RC4 receipt hardening + integration, RC2 dataset tooling)
 ### Added (this round)
 - Receipts are emitted per decision: `CrewSystem(proof=ReceiptLog)` signs one `crew-proof/v1` receipt for every D4 paper fill and every risk veto into the append-only `receipts` table; `GET /api/receipts` returns the chain and its verification. No key configured -> `NOT_CONFIGURED`, never a placeholder.

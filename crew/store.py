@@ -3,6 +3,7 @@ SQLite is the default (with a process-wide write lock). PostgresStore is a real 
 selected only when DATABASE_URL is set (e.g. a free Neon/Supabase database); it is never required."""
 from __future__ import annotations
 import abc, json, os, sqlite3, threading, uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 from .models import TraceRow, RiskEvent
 
@@ -13,18 +14,23 @@ TABLES = {
  "risk_events": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, ticket_id TEXT, reason TEXT, severity TEXT, run_id TEXT NOT NULL",
  "audit_log": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, actor TEXT, action TEXT, detail TEXT, run_id TEXT NOT NULL",
  "receipts": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, receipt_id TEXT, body TEXT, run_id TEXT NOT NULL",
+ "order_events": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, order_id TEXT, event TEXT, detail TEXT, token INTEGER, run_id TEXT NOT NULL",
+ "leases": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, name TEXT, owner TEXT, token INTEGER, ttl_ms INTEGER, run_id TEXT NOT NULL",
 }
 COLS = {"trace": ["trace_id","ts","ticket_id","agent_id","crew","stage","msg_type","content","evidence","confidence"],
         "ledger": ["seq","ts","mode","ticket_id","kind","amount","fee","memo"],
         "risk_events": ["seq","ts","kind","ticket_id","reason","severity"], "audit_log": ["seq","ts","actor","action","detail"],
-        "receipts": ["seq","ts","receipt_id","body"]}
+        "receipts": ["seq","ts","receipt_id","body"],
+        "order_events": ["seq","ts","order_id","event","detail","token"], "leases": ["seq","ts","name","owner","token","ttl_ms"]}
 INSERT_COLS = {"trace": COLS["trace"], "ledger": ["mode","ticket_id","kind","amount","fee","memo"],
                "risk_events": ["ts","kind","ticket_id","reason","severity"], "audit_log": ["actor","action","detail"],
-               "receipts": ["ts","receipt_id","body"]}
+               "receipts": ["ts","receipt_id","body"],
+               "order_events": ["ts","order_id","event","detail","token"], "leases": ["ts","name","owner","token","ttl_ms"]}
 # Table and column names below are the fixed literals of TABLES/COLS/INSERT_COLS in this module;
 # values always travel as bound parameters.
 INSERTS = {t: f"INSERT INTO {t}({','.join(c + ['run_id'])}) VALUES ({','.join(['?']*(len(c)+1))})" for t, c in INSERT_COLS.items()}  # nosec B608
-ORDER = {"trace": "rowid", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq"}
+ORDER = {"trace": "rowid", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq",
+         "order_events": "seq", "leases": "seq"}
 LEGACY_RUN = "legacy"
 _INIT_LOCK = threading.Lock()
 
@@ -61,6 +67,19 @@ class AppendOnlyStore(abc.ABC):
     @abc.abstractmethod
     def receipts(self) -> list[str]:
         """Every stored receipt body in append order, across all runs (the chain is global)."""
+        ...
+    def append_order_event(self, order_id: str, event: str, detail: dict, token: int | None) -> None:
+        self._insert("order_events", (datetime.now(timezone.utc).isoformat(), order_id, event,
+                                      json.dumps(detail, sort_keys=True, default=str), token))
+    @abc.abstractmethod
+    def order_events(self) -> list[tuple]:
+        """Every order event in append order, across all runs: (seq, ts, order_id, event, detail, token)."""
+        ...
+    def append_lease(self, name: str, owner: str, token: int, ttl_ms: int) -> None:
+        self._insert("leases", (datetime.now(timezone.utc).isoformat(), name, owner, int(token), int(ttl_ms)))
+    @abc.abstractmethod
+    def leases(self) -> list[tuple]:
+        """Every lease record in append order, across all runs: (seq, ts, name, owner, token, ttl_ms)."""
         ...
     def net_pnl(self, mode) -> Decimal:
         return sum((Decimal(r[5]) - Decimal(r[6]) for r in self.rows("ledger") if r[2] == mode), Decimal(0))
@@ -107,9 +126,16 @@ class SQLiteStore(AppendOnlyStore):
     def receipts(self):
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT body FROM receipts ORDER BY seq")]
+    def order_events(self):
+        with self._lock:
+            return [tuple(r) for r in self.db.execute("SELECT seq, ts, order_id, event, detail, token FROM order_events ORDER BY seq")]
+    def leases(self):
+        with self._lock:
+            return [tuple(r) for r in self.db.execute("SELECT seq, ts, name, owner, token, ttl_ms FROM leases ORDER BY seq")]
 
 PG_TABLES = {t: c.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY") for t, c in TABLES.items()}
-PG_ORDER = {"trace": "ts, trace_id", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq"}
+PG_ORDER = {"trace": "ts, trace_id", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq",
+            "order_events": "seq", "leases": "seq"}
 class PostgresStore(AppendOnlyStore):
     """Real psycopg 3 adapter. Append-only enforced server-side by a trigger that raises on UPDATE/DELETE."""
     backend = "postgres"
@@ -163,6 +189,12 @@ class PostgresStore(AppendOnlyStore):
     def receipts(self):
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT body FROM receipts ORDER BY seq").fetchall()]
+    def order_events(self):
+        with self._lock:
+            return [tuple(r) for r in self.db.execute("SELECT seq, ts, order_id, event, detail, token FROM order_events ORDER BY seq").fetchall()]
+    def leases(self):
+        with self._lock:
+            return [tuple(r) for r in self.db.execute("SELECT seq, ts, name, owner, token, ttl_ms FROM leases ORDER BY seq").fetchall()]
 
 def make_store(sqlite_path=":memory:", run_id: str | None = None) -> AppendOnlyStore:
     """DATABASE_URL (postgres://...) selects Postgres; otherwise SQLite. URL comes from env/.env only."""

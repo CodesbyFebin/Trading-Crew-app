@@ -713,6 +713,28 @@ Current execution-gate evidence and blockers are recorded in [`reports/LIVE_GATE
 
 For research, `scripts/fetch_binance_klines.py` pages the same public kline endpoint into `datasets/<symbol>-<interval>-<start>_<end>/` (JSONL rows + `manifest.json` with the row sha256, count, time range and QA counters). This sandbox blocks the exchange hosts, so the supported path is the `dataset` GitHub Actions workflow (workflow_dispatch), which runs the same script and uploads the directory as an artifact. `crew/datasets.py` recomputes the hash on load and refuses a file that no longer matches its manifest.
 
+## Durable order management (`crew/oms.py`)
+
+Orders are event-sourced: every change is an append-only row in `order_events`, and the in-memory order book is a
+projection rebuilt from that log on start-up, so a restart recovers exactly the recorded state. `submit()` is idempotent
+on `client_order_id` (a retry after a crash can never create a second order); fills are idempotent on `fill_id` and
+accumulate partial fills with a weighted average price; an overfill or an illegal transition raises. A single writer
+holds a `Lease` with a monotonically increasing fencing token — a write from a stale holder raises `Fenced` instead of
+overwriting the newer owner. `recover(query)` asks the venue about every non-terminal order after a restart and leaves
+an order `UNKNOWN` when the venue cannot be reached; `reconcile(venue_orders)` reports filled-quantity, state and
+unknown-order drifts without repairing them. `TestnetVenue` wraps the testnet-only REST client; there is no production
+endpoint and no real-money order path.
+
+## Research evaluation (`crew/ml.py`)
+
+`crew/ml.py` builds causal features (only bars `<= i`), labels the next `h`-bar direction, and runs an expanding-window
+walk-forward with an embargo of `h` bars, so no training label can see a test bar. The model is a small logistic
+regression; every report also shows the naive baselines (always up, majority, previous direction). On the bundled
+`research_data/BTCUSDT-1h-2025-01` dataset (744 real BTCUSDT hourly bars, January 2025, sha256
+`d1907df1024d6c75…`, 0 gaps, 0 duplicates) the pooled out-of-sample accuracy is 0.466 against a 0.507 base rate and a
+log loss of 0.752 against the majority baseline's 0.693 — **no edge is demonstrated**. `reports/examples/ml-walkforward-example.json`
+holds that run; `scripts/train_eval.py` reproduces it.
+
 ## Project layout
 ```
 crew/        engine, agents, overseer, risk, modes, kill switch, store, memory, bus, connectors, desks, skills,

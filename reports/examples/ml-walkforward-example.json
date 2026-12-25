@@ -1,0 +1,350 @@
+{
+ "schema": "crew-ml-walkforward/v1",
+ "dataset": {
+  "path": "research_data/BTCUSDT-1h-2025-01",
+  "sha256": "d1907df1024d6c758475d8faccc003ee36c75a0d8a56d5333eefe302cd3e401b",
+  "symbol": "BTCUSDT",
+  "interval": "1h",
+  "rows": 744,
+  "qa": {
+   "crossed_bars": 0,
+   "duplicates": 0,
+   "first_open_time": 1735689600000,
+   "gaps": 0,
+   "last_open_time": 1738364400000,
+   "non_positive_prices": 0,
+   "out_of_order": 0,
+   "rows": 744
+  }
+ },
+ "params": {
+  "horizon": 1,
+  "lookback": 24,
+  "train_min": 120,
+  "test_size": 40,
+  "embargo": 1,
+  "features": [
+   "ret_1",
+   "ret_4",
+   "ret_24",
+   "vol_24",
+   "ema_gap",
+   "volume_z"
+  ],
+  "model": "logistic regression (batch GD, L2=1.0, 400 epochs)"
+ },
+ "code_commit": "6688f5406b550aa6227474f007fb57263d35d63f",
+ "folds": [
+  {
+   "fold": 0,
+   "train": [
+    0,
+    119
+   ],
+   "test": [
+    121,
+    160
+   ],
+   "test_start_bar": 146,
+   "test_end_bar": 185,
+   "train_samples": 120,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.35,
+   "log_loss": 1.114485083918424,
+   "brier": 0.40911679279957225,
+   "base_rate": 0.35
+  },
+  {
+   "fold": 1,
+   "train": [
+    0,
+    159
+   ],
+   "test": [
+    161,
+    200
+   ],
+   "test_start_bar": 186,
+   "test_end_bar": 225,
+   "train_samples": 160,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.35,
+   "log_loss": 1.0159894157807106,
+   "brier": 0.389303078493648,
+   "base_rate": 0.65
+  },
+  {
+   "fold": 2,
+   "train": [
+    0,
+    199
+   ],
+   "test": [
+    201,
+    240
+   ],
+   "test_start_bar": 226,
+   "test_end_bar": 265,
+   "train_samples": 200,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.475,
+   "log_loss": 0.7098074370884964,
+   "brier": 0.2580928224724316,
+   "base_rate": 0.425
+  },
+  {
+   "fold": 3,
+   "train": [
+    0,
+    239
+   ],
+   "test": [
+    241,
+    280
+   ],
+   "test_start_bar": 266,
+   "test_end_bar": 305,
+   "train_samples": 240,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.55,
+   "log_loss": 0.6932955013754086,
+   "brier": 0.2499992163070043,
+   "base_rate": 0.425
+  },
+  {
+   "fold": 4,
+   "train": [
+    0,
+    279
+   ],
+   "test": [
+    281,
+    320
+   ],
+   "test_start_bar": 306,
+   "test_end_bar": 345,
+   "train_samples": 280,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.575,
+   "log_loss": 0.6962722827089356,
+   "brier": 0.2514590576480737,
+   "base_rate": 0.55
+  },
+  {
+   "fold": 5,
+   "train": [
+    0,
+    319
+   ],
+   "test": [
+    321,
+    360
+   ],
+   "test_start_bar": 346,
+   "test_end_bar": 385,
+   "train_samples": 320,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.45,
+   "log_loss": 0.7101038052857798,
+   "brier": 0.25840015716546844,
+   "base_rate": 0.55
+  },
+  {
+   "fold": 6,
+   "train": [
+    0,
+    359
+   ],
+   "test": [
+    361,
+    400
+   ],
+   "test_start_bar": 386,
+   "test_end_bar": 425,
+   "train_samples": 360,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.5,
+   "log_loss": 0.6933585357758121,
+   "brier": 0.2501069194767175,
+   "base_rate": 0.55
+  },
+  {
+   "fold": 7,
+   "train": [
+    0,
+    399
+   ],
+   "test": [
+    401,
+    440
+   ],
+   "test_start_bar": 426,
+   "test_end_bar": 465,
+   "train_samples": 400,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.55,
+   "log_loss": 0.7156326471152622,
+   "brier": 0.2600122361616422,
+   "base_rate": 0.575
+  },
+  {
+   "fold": 8,
+   "train": [
+    0,
+    439
+   ],
+   "test": [
+    441,
+    480
+   ],
+   "test_start_bar": 466,
+   "test_end_bar": 505,
+   "train_samples": 440,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.65,
+   "log_loss": 0.627633458890236,
+   "brier": 0.21826368270683463,
+   "base_rate": 0.525
+  },
+  {
+   "fold": 9,
+   "train": [
+    0,
+    479
+   ],
+   "test": [
+    481,
+    520
+   ],
+   "test_start_bar": 506,
+   "test_end_bar": 545,
+   "train_samples": 480,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.425,
+   "log_loss": 0.7127927164099395,
+   "brier": 0.2596868847919505,
+   "base_rate": 0.4
+  },
+  {
+   "fold": 10,
+   "train": [
+    0,
+    519
+   ],
+   "test": [
+    521,
+    560
+   ],
+   "test_start_bar": 546,
+   "test_end_bar": 585,
+   "train_samples": 520,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.4,
+   "log_loss": 0.7082116249384042,
+   "brier": 0.2574209656241302,
+   "base_rate": 0.475
+  },
+  {
+   "fold": 11,
+   "train": [
+    0,
+    559
+   ],
+   "test": [
+    561,
+    600
+   ],
+   "test_start_bar": 586,
+   "test_end_bar": 625,
+   "train_samples": 560,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.3,
+   "log_loss": 0.7298919743778655,
+   "brier": 0.2679205447823301,
+   "base_rate": 0.5
+  },
+  {
+   "fold": 12,
+   "train": [
+    0,
+    599
+   ],
+   "test": [
+    601,
+    640
+   ],
+   "test_start_bar": 626,
+   "test_end_bar": 665,
+   "train_samples": 600,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.5,
+   "log_loss": 0.7001235757309066,
+   "brier": 0.25313355096172535,
+   "base_rate": 0.55
+  },
+  {
+   "fold": 13,
+   "train": [
+    0,
+    639
+   ],
+   "test": [
+    641,
+    680
+   ],
+   "test_start_bar": 666,
+   "test_end_bar": 705,
+   "train_samples": 640,
+   "test_samples": 40,
+   "n": 40,
+   "accuracy": 0.45,
+   "log_loss": 0.706163896898769,
+   "brier": 0.2564613000594304,
+   "base_rate": 0.575
+  }
+ ],
+ "pooled": {
+  "n": 560,
+  "accuracy": 0.4660714285714286,
+  "log_loss": 0.7524115683067821,
+  "brier": 0.274241229246497,
+  "base_rate": 0.5071428571428571
+ },
+ "baselines": {
+  "always_up": {
+   "n": 560,
+   "accuracy": 0.5071428571428571,
+   "log_loss": 13.618157024390802,
+   "brier": 0.4928571428561571,
+   "base_rate": 0.5071428571428571
+  },
+  "majority": {
+   "n": 560,
+   "accuracy": 0.5071428571428571,
+   "log_loss": 0.6930451362725595,
+   "brier": 0.2499489795918367,
+   "base_rate": 0.5071428571428571
+  },
+  "previous_direction": {
+   "n": 560,
+   "accuracy": 0.45357142857142857,
+   "log_loss": 15.098385439526796,
+   "brier": 0.5464285714274786,
+   "base_rate": 0.5071428571428571
+  }
+ },
+ "note": "out-of-sample walk-forward metrics; compare with the naive baselines; no profitability claim"
+}

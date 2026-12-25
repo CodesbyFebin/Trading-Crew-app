@@ -1,0 +1,31 @@
+{
+ "columns": [
+  "open_time",
+  "open",
+  "high",
+  "low",
+  "close",
+  "volume",
+  "close_time",
+  "trades",
+  "taker_buy_base",
+  "taker_buy_quote"
+ ],
+ "fetched_at": "2026-12-25T22:18:29.762151+00:00",
+ "interval": "1h",
+ "qa": {
+  "crossed_bars": 0,
+  "duplicates": 0,
+  "first_open_time": 1735689600000,
+  "gaps": 0,
+  "last_open_time": 1738364400000,
+  "non_positive_prices": 0,
+  "out_of_order": 0,
+  "rows": 744
+ },
+ "rows": 744,
+ "schema": "crew-dataset/v1",
+ "sha256": "d1907df1024d6c758475d8faccc003ee36c75a0d8a56d5333eefe302cd3e401b",
+ "source": "https://data-api.binance.vision/api/v3/klines",
+ "symbol": "BTCUSDT"
+}
