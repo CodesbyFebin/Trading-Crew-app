@@ -95,8 +95,8 @@ def test_showcase_is_api_wired_and_labels_replay_data(server):
         pg.wait_for_selector(".tc-kpi", timeout=15000)
         pg.wait_for_function("document.querySelector('#tc-symbol')?.options.length > 0", timeout=15000)
         assert pg.locator(".tc-showcase").count() == 1
-        assert pg.locator(".tc-no-live").inner_text() == "NO ACCOUNT OR ORDER CONNECTION"
-        assert pg.locator(".tc-disclaimer").inner_text().find("synthetic replay results") >= 0
+        assert pg.locator(".tc-no-live").inner_text() == "EXECUTION PAPER · NOT CONFIGURED"
+        assert pg.locator(".tc-disclaimer").inner_text().find("synthetic replay data") >= 0
         assert pg.locator("#tc-agent-count").inner_text().endswith("registered workers")
         assert pg.locator("#tc-candle-chart").count() == 1
         assert pg.request.get(server + "static/showcase.css").status == 200
