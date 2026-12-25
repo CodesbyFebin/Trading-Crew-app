@@ -18,7 +18,9 @@ COLS = {"trace": ["trace_id","ts","ticket_id","agent_id","crew","stage","msg_typ
         "risk_events": ["seq","ts","kind","ticket_id","reason","severity"], "audit_log": ["seq","ts","actor","action","detail"]}
 INSERT_COLS = {"trace": COLS["trace"], "ledger": ["mode","ticket_id","kind","amount","fee","memo"],
                "risk_events": ["ts","kind","ticket_id","reason","severity"], "audit_log": ["actor","action","detail"]}
-INSERTS = {t: f"INSERT INTO {t}({','.join(c + ['run_id'])}) VALUES ({','.join(['?']*(len(c)+1))})" for t, c in INSERT_COLS.items()}
+# Table and column names below are the fixed literals of TABLES/COLS/INSERT_COLS in this module;
+# values always travel as bound parameters.
+INSERTS = {t: f"INSERT INTO {t}({','.join(c + ['run_id'])}) VALUES ({','.join(['?']*(len(c)+1))})" for t, c in INSERT_COLS.items()}  # nosec B608
 ORDER = {"trace": "rowid", "ledger": "seq", "risk_events": "seq", "audit_log": "seq"}
 LEGACY_RUN = "legacy"
 _INIT_LOCK = threading.Lock()
@@ -80,7 +82,8 @@ class SQLiteStore(AppendOnlyStore):
     def rows(self, table, run_id: str | None = None):
         if table not in TABLES: raise KeyError(table)
         with self._lock:
-            return self.db.execute(f"SELECT {','.join(COLS[table])} FROM {table} WHERE run_id=? ORDER BY {ORDER[table]}",
+            # table, columns and order are keys of the fixed TABLES/COLS/ORDER dicts; table is checked above
+            return self.db.execute(f"SELECT {','.join(COLS[table])} FROM {table} WHERE run_id=? ORDER BY {ORDER[table]}",  # nosec B608
                                    (run_id or self.run_id,)).fetchall()
     def run_ids(self):
         with self._lock: return [r[0] for r in self.db.execute("SELECT DISTINCT run_id FROM ledger UNION SELECT DISTINCT run_id FROM trace")]
@@ -114,13 +117,15 @@ class PostgresStore(AppendOnlyStore):
                     self.db.execute(f"CREATE INDEX IF NOT EXISTS ix_{t}_run ON {t}(run_id)")
                     # Never drop the guard: a drop/create migration leaves a window
                     # where concurrent sessions can mutate the append-only ledger.
-                    self.db.execute(f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger "
+                    # t iterates the fixed PG_TABLES keys
+                    self.db.execute(f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger "  # nosec B608
                                     f"WHERE tgname = '{t}_append_only' AND tgrelid = '{t}'::regclass "
                                     f"AND NOT tgisinternal) THEN CREATE TRIGGER {t}_append_only "
                                     f"BEFORE UPDATE OR DELETE ON {t} FOR EACH ROW "
                                     f"EXECUTE FUNCTION crew_append_only(); END IF; END $$")
                     # Row triggers do not fire on TRUNCATE; add a statement-level guard (idempotent, additive migration).
-                    self.db.execute(f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger "
+                    # t iterates the fixed PG_TABLES keys
+                    self.db.execute(f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger "  # nosec B608
                                     f"WHERE tgname = '{t}_no_truncate' AND tgrelid = '{t}'::regclass "
                                     f"AND NOT tgisinternal) THEN CREATE TRIGGER {t}_no_truncate "
                                     f"BEFORE TRUNCATE ON {t} FOR EACH STATEMENT "
@@ -131,7 +136,8 @@ class PostgresStore(AppendOnlyStore):
     def rows(self, table, run_id: str | None = None):
         if table not in TABLES: raise KeyError(table)
         with self._lock:
-            return [tuple(r) for r in self.db.execute(f"SELECT {','.join(COLS[table])} FROM {table} WHERE run_id=%s ORDER BY {PG_ORDER[table]}",
+            # fixed TABLES/COLS/PG_ORDER identifiers; table is checked above
+            return [tuple(r) for r in self.db.execute(f"SELECT {','.join(COLS[table])} FROM {table} WHERE run_id=%s ORDER BY {PG_ORDER[table]}",  # nosec B608
                                                       (run_id or self.run_id,)).fetchall()]
     def latest_safety_action(self):
         with self._lock:

@@ -9,5 +9,6 @@ redis==8.1.0
 fakeredis==2.40.0
 psycopg[binary]==3.3.6
 pyotp==2.10.0
+cryptography==51.0.1
 jsonschema==4.26.0
 prometheus_client==0.26.0

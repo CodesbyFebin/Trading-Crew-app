@@ -50,8 +50,8 @@ jobs:
         with: {python-version: "3.13"}
       - name: install scanners
         run: pip install bandit==1.9.4 pip-audit==2.10.1
-      - name: static security scan (high severity fails the build)
-        run: python -m bandit -q -r crew scripts desktop -lll
+      - name: static security scan (medium severity and above fails the build)
+        run: python -m bandit -q -r crew scripts desktop -ll
       - name: dependency vulnerability scan (pinned lockfile)
         run: python -m pip_audit --disable-pip --no-deps -r requirements.lock
       - name: committed-secret scan

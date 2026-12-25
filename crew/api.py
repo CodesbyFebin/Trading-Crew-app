@@ -350,7 +350,7 @@ def _derived_evidence():
 def _promotion_evidence(to: Mode):
     subject = f"promote:{SYS.modes.mode.value}->{to.value}"
     row = next((x for x in reversed(SYS.approvals) if x.get("subject") == subject), None)
-    approval = None if row is None else Approval(row["subject"], row["approver"], row["decision"], row["ts"], row["signature"])
+    approval = None if row is None else Approval(row["subject"], row["approver"], row["decision"], row["ts"], row["signature"], row.get("evidence_digest", ""))
     stats, ev = _derived_evidence()
     if row is not None and (row.get("gate_result") or {}).get("evidence_digest") != ev["digest"]:
         approval = None   # the signed approval was given for different evidence; it does not carry over
@@ -409,17 +409,20 @@ class ApprIn(BaseModel): subject: str; decision: str
 def approve(body: ApprIn, authorization: str | None = H, x_totp: str | None = TOTP):
     r = auth(authorization,"approve", x_totp)
     if body.decision not in ("APPROVE","REJECT"): raise HTTPException(400, "decision must be APPROVE or REJECT")
-    try: a = Approval(body.subject, r.value, body.decision).signed()
-    except Exception as e: raise HTTPException(503, f"cannot sign: {e}")
-    rec = {"subject":a.subject,"approver":a.approver,"decision":a.decision,"ts":a.ts,"signature":a.signature,"verified":a.verify()}
-    if body.subject.startswith("promote:") and "->" in body.subject:
-        try:
-            frm, to = body.subject[8:].split("->")
-            stats, ev = _derived_evidence()
-            g = gate(Mode(frm), Mode(to), stats, a)
-            rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons),
-                                  "evidence_digest": ev["digest"], "evidence": ev}
+    promote = body.subject.startswith("promote:") and "->" in body.subject
+    stats = ev = frm = to = None
+    if promote:
+        try: frm, to = body.subject[8:].split("->"); Mode(frm); Mode(to)
         except ValueError: raise HTTPException(400, "bad promote subject")
+        stats, ev = _derived_evidence()      # the digest is signed with the approval
+    try: a = Approval(body.subject, r.value, body.decision, evidence_digest=(ev or {}).get("digest", "")).signed()
+    except Exception as e: raise HTTPException(503, f"cannot sign: {e}")
+    rec = {"subject":a.subject,"approver":a.approver,"decision":a.decision,"ts":a.ts,"signature":a.signature,
+           "evidence_digest":a.evidence_digest,"verified":a.verify()}
+    if promote:
+        g = gate(Mode(frm), Mode(to), stats, a)
+        rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons),
+                              "evidence_digest": ev["digest"], "evidence": ev}
     SYS.approvals.append(rec); SYS.store.audit(r.value, "approval", f"{a.subject} {a.decision}"); return rec
 @app.get("/api/audit")
 def audit(authorization: str | None = H): auth(authorization,"view"); return [list(r) for r in SYS.store.rows("audit_log")]

@@ -9,7 +9,7 @@ from collections import deque
 from decimal import Decimal, InvalidOperation
 from threading import Event
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 
 
@@ -17,6 +17,15 @@ PUBLIC_REST = "https://data-api.binance.vision"
 PUBLIC_WS = "wss://data-stream.binance.vision/stream"
 ALLOWED_SYMBOLS = {"BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"}
 ALLOWED_INTERVALS = {60, 300, 900, 3600}
+_PUBLIC_HOST = urlsplit(PUBLIC_REST).netloc
+
+def _public_url(path: str) -> str:
+    """Only ever fetch from the fixed public data host over https; anything else is refused before the request."""
+    url = f"{PUBLIC_REST}{path}"
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc != _PUBLIC_HOST:
+        raise ValueError(f"refusing non-public market-data URL: {parts.scheme}://{parts.netloc}")
+    return url
 
 
 def _d(value: Any, name: str, *, positive: bool = False) -> Decimal:
@@ -79,8 +88,9 @@ class BinancePublicMarketFeed:
         self._status = "STOPPED"
 
     def _fetch_klines(self, symbol: str) -> list[list[Any]]:
-        url = f"{PUBLIC_REST}/api/v3/klines?{urlencode({'symbol': symbol, 'interval': '1m', 'limit': 500})}"
-        with urlopen(url, timeout=8) as response:
+        url = _public_url(f"/api/v3/klines?{urlencode({'symbol': symbol, 'interval': '1m', 'limit': 500})}")
+        # url comes from _public_url(), which pins the https scheme and the PUBLIC_REST host
+        with urlopen(url, timeout=8) as response:  # nosec B310
             payload = json.loads(response.read())
         if not isinstance(payload, list):
             raise ValueError("Binance kline response was not a list")

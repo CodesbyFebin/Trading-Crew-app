@@ -191,6 +191,16 @@ reads them back.
 - Secrets live only in `.env`, which is gitignored; `.env.example` lists the variables with empty values.
 - The application needs **no exchange keys at all**, and no key may ever have withdrawal permission.
 
+### 8. Signed decision receipts (`crew/proof.py`)
+A `crew-proof/v1` receipt records one decision: execution mode, strategy version, market-data hash, policy hash, risk
+decision, approval id, order-intent hash, execution-receipt hash, the previous receipt's hash, the signing `key_id` and
+an Ed25519 signature over the canonical body. Receipts chain by hash; `verify_chain()` and the standalone
+`scripts/verify_receipts.py receipts.jsonl keyring.json` detect an edited field, a removed link, a re-ordered chain, a
+retired or an unknown key. `scripts/new_proof_key.py` writes the private key (mode 600) outside the repository and adds
+only the public half to the keyring, so verification needs no secret; rotating to a new `key_id` leaves old receipts
+verifiable until that key id is retired. The primitives, keyring, verifier and tests exist; the paper engine does not
+emit receipts yet.
+
 ---
 
 ## Mode ladder

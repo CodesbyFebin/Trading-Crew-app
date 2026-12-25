@@ -16,6 +16,12 @@ NOTE = ("recomputed from the append-only ledger, the D4 result, the drill report
         "caller-supplied numbers are never used")
 
 
+def _sha(obj) -> str | None:
+    """sha256 of the report the derivation read, so the evidence can be re-derived and compared."""
+    if not obj: return None
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def _dec(v):
     if v is None: return None
     try: d = Decimal(str(v))
@@ -68,6 +74,7 @@ def derive_stats(store=None, result=None, drills=None, backtests=None) -> tuple[
                   paper_net_expectancy=expectancy, reconciliation_drift=drift,
                   kill_drill_passed=kill_drills_passed(drills), live_days=0, slippage_within_model=False)
     derived = {"ledger_run_id": getattr(store, "run_id", None), "paper_days": days,
+               "source_sha256": {"drills": _sha(drills), "backtests": _sha(backtests)},
                "paper_net_pnl": None if net is None else str(net), "paper_round_trips": trips,
                "paper_net_expectancy_per_round_trip": None if expectancy is None else str(expectancy),
                "reconciliation_drift": None if drift is None else str(drift),

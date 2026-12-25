@@ -1,8 +1,18 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased] - 2026-12-26
+## [Unreleased] - 2026-12-26 (RC1 audit + RC4 receipts)
 ### Fixed
+- `crew/risk.py`: every `RiskEngine` started a daemon `risk-check` thread that never exited. The suite leaked 81 of them, and under a 1.6 GB memory limit thread creation then failed (`RuntimeError: can't start new thread`) — the cause of the intermittent `test_two_concurrent_runs_sqlite_file` failure. The worker now exits after `IDLE_EXIT_S` idle seconds and is restarted on the next check; `shutdown()` stops it and later checks fail closed.
+- bandit: the 10 medium findings are resolved — the public market-data fetch pins the https scheme and the fixed host (`_public_url`), the constant-only SQL interpolations in `crew/store.py` and `crew/memory.py` carry justified `# nosec B608`, and the desktop launcher's loopback default / local health URL carry justified `# nosec B104`/`B310`. CI now runs bandit at `-ll` (medium and above).
+- Promotion approvals now sign the evidence digest: `Approval.evidence_digest` is part of the HMAC payload, so an approval cannot be moved to different evidence.
+### Added
+- `crew/proof.py`: `crew-proof/v1` Ed25519-signed decision receipts with a hash chain, a public-key `KeyRing` with rotation and retirement, `verify_receipt`/`verify_chain`, `scripts/verify_receipts.py` and `scripts/new_proof_key.py`. Not yet emitted by the paper engine.
+- `cryptography==51.0.1` (with `cffi`, `pycparser`) in `requirements.txt` and `requirements.lock`.
+- `tests/test_proof_receipts.py`, `tests/test_risk_worker_lifecycle.py`.
+### Verified in this round
+- PostgreSQL 16.2 server started locally: the full suite passes with `TEST_DATABASE_URL` set and `REQUIRE_POSTGRES=1` (270 passed, 3 skipped) — the Postgres store, engine-on-Postgres, TRUNCATE guard, 8-session concurrent migration and the Postgres concurrent-run test all run and pass.
+### Fixed (RC1)
 - Documentation workflow: `scripts/build_docs_src.py` now rewrites `reports/LIVE_GATES.md`, `docs/trading-lifecycle.md` and `docs/assets/...` links when it copies README sections into `docs/`, and `trading-lifecycle.md` is in the mkdocs nav; `mkdocs build --strict` completes with 0 warnings.
 - `requirements.lock`: `opentelemetry-api` 1.45.1 -> 1.45.2 (pip-audit: CVE-2026-126360).
 - `.github/workflows/pages.yml`: the PR-docs `concurrency:` block was a flow mapping holding `${{ github.ref }}`, which is not valid YAML (the workflow could not load); rewritten in block style, and the docs workflow now also validates strict builds on pull requests.

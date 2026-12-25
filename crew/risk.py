@@ -112,6 +112,10 @@ def validate_inputs(o, p) -> list[str]:
     return r
 
 class RiskEngine:
+    # A worker that has been idle this long exits; the next check() starts a fresh one. Without
+    # this every engine left a daemon thread alive for the life of the process (the test suite
+    # leaked 81 of them, and under a memory limit thread creation then failed).
+    IDLE_EXIT_S = 5.0
     def __init__(self, limits: Limits, kill_switch=None, auditor: LimitsAuditor | None = None):
         self.limits, self.kill, self.auditor = limits, kill_switch, auditor
         self.events: list[RiskEvent] = []
@@ -122,8 +126,21 @@ class RiskEngine:
         self._work: queue.Queue = queue.Queue(maxsize=1)
         self._pending_lock = threading.Lock()
         self._pending: Future | None = None
-        self._worker = threading.Thread(target=self._worker_loop, name="risk-check", daemon=True)
-        self._worker.start()
+        self._worker: threading.Thread | None = None
+        self._closed = False
+    def _start_worker_locked(self) -> None:
+        """Caller holds _pending_lock."""
+        w = threading.Thread(target=self._worker_loop, name="risk-check", daemon=True)
+        self._worker = w; w.start()
+    def shutdown(self, timeout: float = 1.0) -> None:
+        """Stop the worker thread. Idempotent; later checks fail closed."""
+        with self._pending_lock:
+            self._closed = True
+            w, self._worker = self._worker, None
+        if w is not None and w.is_alive():
+            try: self._work.put_nowait(None)
+            except queue.Full: pass
+            w.join(timeout)
     def _reject(self, tid, reasons):
         for r in reasons: self.events.append(RiskEvent("VETO", tid, r))
         return Decision(False, tuple(reasons))
@@ -131,10 +148,12 @@ class RiskEngine:
         tid = getattr(o, "ticket_id", None)
         if timeout_s <= 0: return self._reject(tid, ["fail-closed: invalid risk check timeout"])
         with self._pending_lock:
+            if self._closed: return self._reject(tid, ["fail-closed: risk engine is shut down"])
             if self._pending is not None and not self._pending.done():
                 return self._reject(tid, ["fail-closed: previous risk check is still running"])
             fut: Future = Future()
             self._pending = fut
+            if self._worker is None or not self._worker.is_alive(): self._start_worker_locked()
             self._work.put_nowait((o, p, fut))
         try:
             r = fut.result(timeout=timeout_s)
@@ -150,8 +169,17 @@ class RiskEngine:
         if r.approved and not self.limits.intact(): return self._reject(tid, ["limits tampered in memory"])
         return r
     def _worker_loop(self):
-        while True:
-            o, p, fut = self._work.get()
+        while not self._closed:
+            try: item = self._work.get(timeout=self.IDLE_EXIT_S)
+            except queue.Empty:
+                # Exit only if the queue is still empty while holding the lock check() uses to
+                # enqueue: no item can be lost between the timeout and the decision to exit.
+                with self._pending_lock:
+                    if not self._work.empty(): continue
+                    self._worker = None
+                    return
+            if item is None: return          # shutdown sentinel
+            o, p, fut = item
             if not fut.set_running_or_notify_cancel(): continue
             try: fut.set_result(self._check(o, p))
             except Exception as e: fut.set_exception(e)

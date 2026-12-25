@@ -140,3 +140,28 @@ def test_api_mode_demotion_is_persisted_and_reraises_need_evidence(client):
     assert client.post("/api/mode", headers=OWN, json={"mode": "PAPER"}).status_code == 403
     api.SYS.modes.set_mode(Mode.PAPER, "test cleanup")
     assert client.get("/api/mode", headers=OWN).json()["mode"] == "PAPER"
+
+
+# --- the signed approval covers the evidence digest -------------------------------------------
+
+def test_approval_signature_covers_the_evidence_digest():
+    a = Approval("promote:PAPER->LIVE_APPROVAL", "owner", "APPROVE", evidence_digest="sha256:abc").signed()
+    assert a.verify()
+    assert not Approval(a.subject, a.approver, a.decision, a.ts, a.signature, "sha256:def").verify()
+    assert not Approval(a.subject, a.approver, a.decision, a.ts, a.signature).verify()
+
+
+def test_derived_evidence_records_source_hashes_and_changes_with_the_report():
+    _, ev = evidence.derive_stats(None, {}, {"kill": {"passed": True}}, {"provenance": {"verified_historical": False}})
+    src = ev["derived_from"]["source_sha256"]
+    assert src["drills"] and src["backtests"]
+    _, ev2 = evidence.derive_stats(None, {}, {"kill": {"passed": False}}, {"provenance": {"verified_historical": False}})
+    assert ev2["digest"] != ev["digest"]
+
+
+def test_api_approval_records_the_digest_it_signed(client):
+    rec = client.post("/api/approvals", headers=OWN,
+                      json={"subject": "promote:PAPER->LIVE_APPROVAL", "decision": "APPROVE"}).json()
+    assert rec["evidence_digest"].startswith("sha256:")
+    assert rec["evidence_digest"] == rec["gate_result"]["evidence_digest"]
+    assert rec["verified"] is True
