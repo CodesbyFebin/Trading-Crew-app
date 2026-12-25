@@ -716,14 +716,25 @@ For research, `scripts/fetch_binance_klines.py` pages the same public kline endp
 ## Durable order management (`crew/oms.py`)
 
 Orders are event-sourced: every change is an append-only row in `order_events`, and the in-memory order book is a
-projection rebuilt from that log on start-up, so a restart recovers exactly the recorded state. `submit()` is idempotent
-on `client_order_id` (a retry after a crash can never create a second order); fills are idempotent on `fill_id` and
-accumulate partial fills with a weighted average price; an overfill or an illegal transition raises. A single writer
-holds a `Lease` with a monotonically increasing fencing token — a write from a stale holder raises `Fenced` instead of
-overwriting the newer owner. `recover(query)` asks the venue about every non-terminal order after a restart and leaves
-an order `UNKNOWN` when the venue cannot be reached; `reconcile(venue_orders)` reports filled-quantity, state and
-unknown-order drifts without repairing them. `TestnetVenue` wraps the testnet-only REST client; there is no production
-endpoint and no real-money order path.
+projection rebuilt from that log on start-up, so a restart recovers exactly the recorded state. Order objects are
+immutable — a change replaces the object.
+
+Fencing is atomic in the database. `try_acquire_lease` allocates `token = MAX(token)+1` and inserts it in one
+conditional statement against a partial unique index on `(name, token)`, so two concurrent writers cannot both win;
+`append_order_event_if_lease` checks that the token is the current unexpired one and inserts the event in the same
+statement, so there is no window between check and write. A writer holding a stale token raises `Fenced` and nothing is
+written. An execution writer (one constructed with a venue) must hold a lease.
+
+A transition is validated before anything is persisted: an illegal event raises and leaves no row, so replay stays
+consistent. `submit()` is idempotent on `client_order_id` only while the intent (symbol, side, qty, price) matches; the
+same id with a different intent raises. Fill identity is scoped to venue and symbol, so one `fill_id` cannot suppress a
+fill on another instrument.
+
+`recover(query)` asks the venue about every non-terminal order after a restart: it handles `NEW`, `PARTIALLY_FILLED`,
+`FILLED`, `CANCELED`, `EXPIRED` and `REJECTED`, prices each increment from the change in cumulative quote quantity (not
+the cumulative average), and persists `UNKNOWN` when the query fails or the status is not recognised. `reconcile(
+venue_orders)` reports filled-quantity, state, unknown-status and unknown-order drifts without repairing them.
+`TestnetVenue` wraps the testnet-only REST client; there is no production endpoint and no real-money order path.
 
 ## Research evaluation (`crew/ml.py`)
 

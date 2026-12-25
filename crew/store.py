@@ -15,7 +15,7 @@ TABLES = {
  "audit_log": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, actor TEXT, action TEXT, detail TEXT, run_id TEXT NOT NULL",
  "receipts": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT DEFAULT CURRENT_TIMESTAMP, receipt_id TEXT, body TEXT, run_id TEXT NOT NULL",
  "order_events": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, order_id TEXT, event TEXT, detail TEXT, token INTEGER, run_id TEXT NOT NULL",
- "leases": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, name TEXT, owner TEXT, token INTEGER, ttl_ms INTEGER, run_id TEXT NOT NULL",
+ "leases": "seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, name TEXT, owner TEXT, token BIGINT, ttl_ms BIGINT, expires_ms BIGINT NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'renew', run_id TEXT NOT NULL",
 }
 COLS = {"trace": ["trace_id","ts","ticket_id","agent_id","crew","stage","msg_type","content","evidence","confidence"],
         "ledger": ["seq","ts","mode","ticket_id","kind","amount","fee","memo"],
@@ -33,6 +33,27 @@ ORDER = {"trace": "rowid", "ledger": "seq", "risk_events": "seq", "audit_log": "
          "order_events": "seq", "leases": "seq"}
 LEGACY_RUN = "legacy"
 _INIT_LOCK = threading.Lock()
+
+# Atomic lease fencing SQL. Each statement checks the current lease and writes in the same
+# statement, so there is no window between "is my token current?" and the write.
+_ACQUIRE = ("INSERT INTO leases(ts, name, owner, token, ttl_ms, expires_ms, kind, run_id) "
+            "SELECT ?, ?, ?, COALESCE((SELECT MAX(token) FROM leases WHERE name=?), 0) + 1, ?, ?, 'acquire', ? "
+            "WHERE NOT EXISTS (SELECT 1 FROM leases l WHERE l.name = ? "
+            "AND l.seq = (SELECT MAX(seq) FROM leases WHERE name = ?) "
+            "AND l.ttl_ms > 0 AND l.expires_ms > ? AND l.owner <> ?)")
+_RENEW = ("INSERT INTO leases(ts, name, owner, token, ttl_ms, expires_ms, kind, run_id) "
+          "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM leases l WHERE l.name = ? "
+          "AND l.seq = (SELECT MAX(seq) FROM leases WHERE name = ?) AND l.token = ? AND l.owner = ? "
+          "AND l.ttl_ms > 0 AND l.expires_ms > ?)")
+_FENCED_EVENT = ("INSERT INTO order_events(ts, order_id, event, detail, token, run_id) "
+                 "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM leases l WHERE l.name = ? "
+                 "AND l.seq = (SELECT MAX(seq) FROM leases WHERE name = ?) AND l.token = ? "
+                 "AND l.ttl_ms > 0 AND l.expires_ms > ?)")
+
+
+def _iso(now_ms: int) -> str:
+    return datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat()
+
 
 class AppendOnlyStore(abc.ABC):
     """Typed write API shared by every backend; subclasses implement _insert/_select only.
@@ -68,18 +89,35 @@ class AppendOnlyStore(abc.ABC):
     def receipts(self) -> list[str]:
         """Every stored receipt body in append order, across all runs (the chain is global)."""
         ...
-    def append_order_event(self, order_id: str, event: str, detail: dict, token: int | None) -> None:
+    def append_order_event(self, order_id: str, event: str, detail: dict, token: int | None = None) -> None:
+        """Unfenced append for a local (non-execution) writer. An execution writer must use
+        append_order_event_if_lease so its token is checked in the same statement as the write."""
         self._insert("order_events", (datetime.now(timezone.utc).isoformat(), order_id, event,
                                       json.dumps(detail, sort_keys=True, default=str), token))
+    # ---- lease fencing: one conditional INSERT per decision, so check and write are atomic ----
+    @abc.abstractmethod
+    def try_acquire_lease(self, name: str, owner: str, ttl_ms: int, now_ms: int) -> int | None:
+        """Atomically take the lease. Returns the new fencing token, or None when another owner holds
+        an unexpired lease. The token is MAX(token)+1 for this name, unique per (name, token), so two
+        concurrent callers cannot both succeed."""
+        ...
+    @abc.abstractmethod
+    def try_renew_lease(self, name: str, owner: str, token: int, ttl_ms: int, now_ms: int) -> bool: ...
+    @abc.abstractmethod
+    def try_release_lease(self, name: str, owner: str, token: int, now_ms: int) -> bool: ...
+    @abc.abstractmethod
+    def append_order_event_if_lease(self, order_id: str, event: str, detail: dict, lease_name: str,
+                                    token: int, now_ms: int) -> bool:
+        """Append the event only if `token` is the current unexpired token of `lease_name`.
+        The EXISTS check and the INSERT are one statement: a stale writer cannot slip between them."""
+        ...
     @abc.abstractmethod
     def order_events(self) -> list[tuple]:
         """Every order event in append order, across all runs: (seq, ts, order_id, event, detail, token)."""
         ...
-    def append_lease(self, name: str, owner: str, token: int, ttl_ms: int) -> None:
-        self._insert("leases", (datetime.now(timezone.utc).isoformat(), name, owner, int(token), int(ttl_ms)))
     @abc.abstractmethod
     def leases(self) -> list[tuple]:
-        """Every lease record in append order, across all runs: (seq, ts, name, owner, token, ttl_ms)."""
+        """Every lease record in append order, across all runs: (seq, ts, name, owner, token, ttl_ms, expires_ms)."""
         ...
     def net_pnl(self, mode) -> Decimal:
         return sum((Decimal(r[5]) - Decimal(r[6]) for r in self.rows("ledger") if r[2] == mode), Decimal(0))
@@ -101,6 +139,13 @@ class SQLiteStore(AppendOnlyStore):
                 key = "trace_id" if t == "trace" else "seq"
                 self.db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS ux_{t}_run ON {t}(run_id, {key})")
                 self.db.execute(f"CREATE INDEX IF NOT EXISTS ix_{t}_run ON {t}(run_id)")
+                if t == "leases":
+                    if "expires_ms" not in have:
+                        self.db.execute("ALTER TABLE leases ADD COLUMN expires_ms INTEGER NOT NULL DEFAULT 0")
+                    if "kind" not in have:
+                        self.db.execute("ALTER TABLE leases ADD COLUMN kind TEXT NOT NULL DEFAULT 'renew'")
+                    # one acquire per (name, token): two concurrent acquisitions cannot both win
+                    self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_leases_acquire ON leases(name, token) WHERE kind = 'acquire'")
                 for op in ("UPDATE","DELETE"):
                     self.db.execute(f"CREATE TRIGGER IF NOT EXISTS no_{op.lower()}_{t} BEFORE {op} ON {t} "
                                     f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END")
@@ -131,7 +176,29 @@ class SQLiteStore(AppendOnlyStore):
             return [tuple(r) for r in self.db.execute("SELECT seq, ts, order_id, event, detail, token FROM order_events ORDER BY seq")]
     def leases(self):
         with self._lock:
-            return [tuple(r) for r in self.db.execute("SELECT seq, ts, name, owner, token, ttl_ms FROM leases ORDER BY seq")]
+            return [tuple(r) for r in self.db.execute("SELECT seq, ts, name, owner, token, ttl_ms, expires_ms FROM leases ORDER BY seq")]
+    def _try(self, sql, params) -> bool:
+        with self._lock:
+            cur = self.db.execute(sql, params); self.db.commit()
+            return cur.rowcount == 1
+    def try_acquire_lease(self, name, owner, ttl_ms, now_ms):
+        params = (_iso(now_ms), name, owner, name, int(ttl_ms), now_ms + int(ttl_ms), self.run_id,
+                  name, name, now_ms, owner)
+        try: ok = self._try(_ACQUIRE, params)
+        except sqlite3.IntegrityError: return None          # another caller took the same token first
+        if not ok: return None
+        with self._lock:
+            row = self.db.execute("SELECT MAX(token) FROM leases WHERE name=?", (name,)).fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+    def try_renew_lease(self, name, owner, token, ttl_ms, now_ms):
+        return self._try(_RENEW, (_iso(now_ms), name, owner, int(token), int(ttl_ms), now_ms + int(ttl_ms),
+                                  "renew", self.run_id, name, name, int(token), owner, now_ms))
+    def try_release_lease(self, name, owner, token, now_ms):
+        return self._try(_RENEW, (_iso(now_ms), name, owner, int(token), 0, 0, "release", self.run_id,
+                                  name, name, int(token), owner, now_ms))
+    def append_order_event_if_lease(self, order_id, event, detail, lease_name, token, now_ms):
+        return self._try(_FENCED_EVENT, (_iso(now_ms), order_id, event, json.dumps(detail, sort_keys=True, default=str),
+                                         int(token), self.run_id, lease_name, lease_name, int(token), now_ms))
 
 PG_TABLES = {t: c.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY") for t, c in TABLES.items()}
 PG_ORDER = {"trace": "ts, trace_id", "ledger": "seq", "risk_events": "seq", "audit_log": "seq", "receipts": "seq",
@@ -154,6 +221,13 @@ class PostgresStore(AppendOnlyStore):
                     key = "trace_id" if t == "trace" else "seq"
                     self.db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS ux_{t}_run ON {t}(run_id, {key})")
                     self.db.execute(f"CREATE INDEX IF NOT EXISTS ix_{t}_run ON {t}(run_id)")
+                    if t == "leases":
+                        self.db.execute("ALTER TABLE leases ADD COLUMN IF NOT EXISTS expires_ms INTEGER NOT NULL DEFAULT 0")
+                        self.db.execute("ALTER TABLE leases ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'renew'")
+                        # epoch milliseconds exceed 32-bit: these three columns must be BIGINT
+                        for col in ("token", "ttl_ms", "expires_ms"):
+                            self.db.execute(f"ALTER TABLE leases ALTER COLUMN {col} TYPE BIGINT")
+                        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_leases_acquire ON leases(name, token) WHERE kind = 'acquire'")
                     # Never drop the guard: a drop/create migration leaves a window
                     # where concurrent sessions can mutate the append-only ledger.
                     # t iterates the fixed PG_TABLES keys
@@ -194,7 +268,28 @@ class PostgresStore(AppendOnlyStore):
             return [tuple(r) for r in self.db.execute("SELECT seq, ts, order_id, event, detail, token FROM order_events ORDER BY seq").fetchall()]
     def leases(self):
         with self._lock:
-            return [tuple(r) for r in self.db.execute("SELECT seq, ts, name, owner, token, ttl_ms FROM leases ORDER BY seq").fetchall()]
+            return [tuple(r) for r in self.db.execute("SELECT seq, ts, name, owner, token, ttl_ms, expires_ms FROM leases ORDER BY seq").fetchall()]
+    def _pg(self, sql, params):
+        return self.db.execute(sql.replace("?", "%s"), params)
+    def try_acquire_lease(self, name, owner, ttl_ms, now_ms):
+        params = (_iso(now_ms), name, owner, name, int(ttl_ms), now_ms + int(ttl_ms), self.run_id,
+                  name, name, now_ms, owner)
+        sql = _ACQUIRE + " ON CONFLICT (name, token) WHERE kind = 'acquire' DO NOTHING RETURNING token"
+        with self._lock:
+            row = self._pg(sql, params).fetchone()
+        return int(row[0]) if row else None
+    def try_renew_lease(self, name, owner, token, ttl_ms, now_ms):
+        with self._lock:
+            return self._pg(_RENEW, (_iso(now_ms), name, owner, int(token), int(ttl_ms), now_ms + int(ttl_ms),
+                                     "renew", self.run_id, name, name, int(token), owner, now_ms)).rowcount == 1
+    def try_release_lease(self, name, owner, token, now_ms):
+        with self._lock:
+            return self._pg(_RENEW, (_iso(now_ms), name, owner, int(token), 0, 0, "release", self.run_id,
+                                     name, name, int(token), owner, now_ms)).rowcount == 1
+    def append_order_event_if_lease(self, order_id, event, detail, lease_name, token, now_ms):
+        with self._lock:
+            return self._pg(_FENCED_EVENT, (_iso(now_ms), order_id, event, json.dumps(detail, sort_keys=True, default=str),
+                                            int(token), self.run_id, lease_name, lease_name, int(token), now_ms)).rowcount == 1
 
 def make_store(sqlite_path=":memory:", run_id: str | None = None) -> AppendOnlyStore:
     """DATABASE_URL (postgres://...) selects Postgres; otherwise SQLite. URL comes from env/.env only."""

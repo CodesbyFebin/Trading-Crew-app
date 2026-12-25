@@ -1,6 +1,16 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC3 OMS hardening: 12 findings)
+### Fixed
+- Atomic fencing: `try_acquire_lease` (token = MAX+1 in one conditional INSERT, partial unique index on (name, token)) and `append_order_event_if_lease` (EXISTS check + INSERT in one statement) replace the read-then-write lease helpers; a stale token writes nothing. `leases` gains `expires_ms` and `kind` (SQLite and Postgres, with migration; Postgres columns widened to BIGINT).
+- Transitions are validated before the event is persisted, so an illegal event leaves no row behind.
+- An execution writer (constructed with a venue) must hold a lease and its token.
+- `recover()` persists UNKNOWN on a failed query or an unrecognised venue status, handles PARTIALLY_FILLED, prices each increment from the change in cumulative quote quantity, and uses a per-application fill id (`recover:<executedQty>`).
+- `submit()` binds a client_order_id to its intent: a conflicting payload raises instead of returning the old order.
+- Fill identity is namespaced by venue and symbol; `Order` is a frozen dataclass (immutable projection); `reconcile()` reports UNKNOWN_VENUE_STATUS.
+- Tests: `tests/test_oms_hardening.py` (12 SQLite tests + a PostgreSQL concurrency test).
+
 ## [Unreleased] - 2026-12-26 (RC5 workspace shell: status strip + page switcher)
 ### Added
 - `#wsbar` workspace strip on every one of the 19 pages: data class (LIVE PUBLIC · READ-ONLY vs NO LIVE FEED · REPLAY SAMPLE), strategy evidence class, kill state. MODE and EXECUTION stay in the nav badges, so nothing is said twice.

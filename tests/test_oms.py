@@ -21,13 +21,17 @@ def _live(oms, cid="c1", qty="0.01", price="90000"):
 
 def test_order_lifecycle_partial_fills_and_average_price():
     oms, _ = _oms()
-    o = oms.submit("c1", "BTCUSDT", "BUY", "0.01", "90000")
+    oms.submit("c1", "BTCUSDT", "BUY", "0.01", "90000")
+    o = oms.orders["c1"]
     assert o.state is OrderState.NEW and o.remaining == D("0.01")
-    oms.mark_submitted("c1"); assert o.state is OrderState.SUBMITTED
-    oms.acknowledge("c1", "venue-1"); assert o.state is OrderState.ACKNOWLEDGED and o.venue_order_id == "venue-1"
+    oms.mark_submitted("c1"); assert oms.orders["c1"].state is OrderState.SUBMITTED
+    oms.acknowledge("c1", "venue-1")
+    assert oms.orders["c1"].state is OrderState.ACKNOWLEDGED and oms.orders["c1"].venue_order_id == "venue-1"
     oms.fill("c1", "f1", "0.004", "89990")
+    o = oms.orders["c1"]
     assert o.state is OrderState.PARTIALLY_FILLED and o.filled_qty == D("0.004") and o.avg_price == D("89990")
     oms.fill("c1", "f2", "0.006", "90010")
+    o = oms.orders["c1"]
     assert o.state is OrderState.FILLED and o.filled_qty == D("0.01") and o.avg_price == D("90002")
     assert oms.open_orders() == []
 
