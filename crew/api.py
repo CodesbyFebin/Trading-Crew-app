@@ -250,9 +250,11 @@ def market_data_candles(authorization: str | None = H, symbol: str = "BTCUSDT",
     """Live public spot candles, bootstrapped from Binance public REST and updated by its market stream."""
     auth(authorization, "view")
     if LIVE_FEED is None:
+        # the configured symbol list is still served, so the UI selector works while the feed is off
+        symbols = [s.strip().upper() for s in os.environ.get("CREW_LIVE_MARKET_SYMBOLS", "BTCUSDT,ETHUSDT").split(",") if s.strip()]
         return {"source": "Binance Spot public market data", "data_status": "DISABLED",
                 "symbol": symbol.upper(), "interval_seconds": interval, "candles": [], "read_only": True,
-                "error": LIVE_FEED_ERROR}
+                "symbols": symbols, "error": LIVE_FEED_ERROR}
     try:
         return jd(LIVE_FEED.candles(symbol, interval, limit))
     except ValueError as e:
