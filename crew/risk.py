@@ -1,6 +1,6 @@
 """Deterministic risk engine. Decimal only. Fails closed. At-limit == breach."""
 from __future__ import annotations
-import hashlib, json, threading, queue
+import hashlib, json, threading, queue, math
 from concurrent.futures import Future, TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from decimal import Decimal
@@ -146,15 +146,20 @@ class RiskEngine:
         return Decision(False, tuple(reasons))
     def check(self, o: Any, p: Any, timeout_s: float = 1.0) -> Decision:
         tid = getattr(o, "ticket_id", None)
-        if timeout_s <= 0: return self._reject(tid, ["fail-closed: invalid risk check timeout"])
+        if type(timeout_s) not in (int, float) or not math.isfinite(timeout_s) or timeout_s <= 0: return self._reject(tid, ["fail-closed: invalid risk check timeout"])
         with self._pending_lock:
             if self._closed: return self._reject(tid, ["fail-closed: risk engine is shut down"])
             if self._pending is not None and not self._pending.done():
                 return self._reject(tid, ["fail-closed: previous risk check is still running"])
             fut: Future = Future()
             self._pending = fut
-            if self._worker is None or not self._worker.is_alive(): self._start_worker_locked()
-            self._work.put_nowait((o, p, fut))
+            try:
+                if self._worker is None or not self._worker.is_alive(): self._start_worker_locked()
+                self._work.put_nowait((o, p, fut))
+            except Exception:
+                fut.cancel()
+                self._pending = None
+                return self._reject(tid, ["fail-closed: risk worker unavailable"])
         try:
             r = fut.result(timeout=timeout_s)
         except FutureTimeout:
@@ -167,7 +172,9 @@ class RiskEngine:
         # Re-check state that can change while the worker ran: kill and limits integrity.
         if r.approved and self.kill is not None and self.kill.engaged: return self._reject(tid, ["panic kill engaged"])
         if r.approved and not self.limits.intact(): return self._reject(tid, ["limits tampered in memory"])
-        return r
+        with self._pending_lock:
+            if self._closed: return self._reject(tid, ["fail-closed: risk engine is shut down"])
+            return r
     def _worker_loop(self):
         while not self._closed:
             try: item = self._work.get(timeout=self.IDLE_EXIT_S)
