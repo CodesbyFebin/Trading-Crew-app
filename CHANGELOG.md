@@ -1,6 +1,12 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC5 workspace shell: status strip + page switcher)
+### Added
+- `#wsbar` workspace strip on every one of the 19 pages: data class (LIVE PUBLIC · READ-ONLY vs NO LIVE FEED · REPLAY SAMPLE), strategy evidence class, kill state. MODE and EXECUTION stay in the nav badges, so nothing is said twice.
+- Page switcher (Ctrl/⌘ K or the "Pages · Ctrl+K" button): filterable list of the 19 pages, arrow keys + Enter to open, Esc to close, `role="dialog"`/`aria-modal`.
+- `tests/test_workspace_ui.py`; verified in headless Chromium at 1440x900 and 390x844: all 19 pages render the strip with no console error and no horizontal overflow, and the switcher navigates (Ctrl+K -> "risk" -> Enter -> Risk Console).
+
 ## [Unreleased] - 2026-12-26 (RC3 durable OMS, RC2 real dataset + walk-forward evaluation)
 ### Added
 - `crew/oms.py`: event-sourced durable OMS (append-only `order_events`), idempotent `client_order_id` and `fill_id`, partial fills with weighted average price, lease fencing (`Lease`, monotonic token, `Fenced`), crash recovery from the log, `recover(query)` after a restart (leaves UNKNOWN on a failed query), `reconcile(venue_orders)` drift report, `TestnetVenue` adapter over the testnet-only client. `tests/test_oms.py`.

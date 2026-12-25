@@ -114,3 +114,25 @@ section.cr{grid-column:span 3;background:#000;border:1px solid #333;border-radiu
 .live-quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:10px 0}
 .live-quote{display:grid;gap:4px;padding:10px;border:1px solid #292342;border-radius:8px;background:#0d0b18;min-width:0}
 .live-quote strong{font:700 19px ui-monospace,monospace;color:#f3f4f6}.live-quote span,.live-quote small{font:11px ui-monospace,monospace;color:#9ca3af;overflow-wrap:anywhere}
+
+/* RC5 workspace strip: the evidence class of what is on screen, on every page */
+.wsbar{display:flex;flex-wrap:wrap;gap:6px;padding:6px 14px;border-bottom:1px solid #2a1f55;background:#0d0a1e}
+.wschip{font-size:11px;letter-spacing:.04em;padding:2px 8px;border-radius:999px;border:1px solid #2a1f55;color:#b9b9e8;white-space:nowrap}
+.wschip.paper{border-color:#3f6bff;color:#9db6ff}
+.wschip.replay{border-color:#7a6a2f;color:#e0c96a}
+.wschip.live{border-color:#1f8f4e;color:#6fe0a0}
+.wschip.none{border-color:#6b2f3f;color:#ff9bb0}
+.wschip.ok{border-color:#1f8f4e;color:#6fe0a0}
+.wschip.danger{border-color:#b02020;color:#ff8a8a;background:#2a0d0d}
+.cmdkbtn{margin-left:auto;font:inherit;font-size:11px;background:#120e2a;color:#b9b9e8;border:1px solid #2a1f55;border-radius:4px;padding:3px 8px;cursor:pointer}
+.cmdkbtn:hover{border-color:#a050ff;color:#fff}
+.cmdk{position:fixed;inset:0;z-index:50;background:#05030bd9;display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
+.cmdk[hidden]{display:none}
+.cmdk-box{width:min(520px,92vw);background:#100c24;border:1px solid #3a2c70;border-radius:8px;box-shadow:0 18px 50px #000a;overflow:hidden}
+.cmdk-box input{width:100%;box-sizing:border-box;background:#05030b;color:#fff;border:0;border-bottom:1px solid #2a1f55;padding:12px 14px;font-size:15px;outline:none}
+.cmdk-box ul{list-style:none;margin:0;padding:6px;max-height:52vh;overflow:auto}
+.cmdk-box li{padding:8px 10px;border-radius:4px;color:#c9c9f0;cursor:pointer}
+.cmdk-box li.on,.cmdk-box li:hover{background:#241a4d;color:#fff}
+.cmdk-box li.none{color:#6f6f9a;cursor:default}
+.cmdk-hint{font-size:11px;color:#6f6f9a;padding:6px 12px;border-top:1px solid #2a1f55}
+@media (max-width:900px){.wsbar{padding:6px 8px}.wschip{font-size:10px;padding:2px 6px}.cmdkbtn{margin-left:0}}

@@ -28,7 +28,7 @@ feed.onopen=()=>feed.send(JSON.stringify({auth:TOK}));feed.onmessage=e=>{try{con
 feed.onerror=()=>{feedStatus='fallback';hdr()};feed.onclose=e=>{feedStatus=e.code===4401?'auth failed':'fallback';hdr();if(e.code!==4401&&TOK&&feedToken===TOK)setTimeout(connectFeed,3000)}}
 function connectMarketFeed(){if(!TOK)return;if(marketWs&&marketWsToken===TOK&&marketWs.readyState<2)return;if(marketWs){marketWs.onclose=null;marketWs.close()}marketWsToken=TOK;const proto=location.protocol==='https:'?'wss:':'ws:';marketWs=new WebSocket(`${proto}//${location.host}/ws/market_data`);marketWs.onopen=()=>marketWs.send(JSON.stringify({auth:TOK}));marketWs.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.channel!=='market_data')return;LIVE_MARKET=m.data||{};const g=$('#global-market-status');if(g){g.textContent=(LIVE_MARKET.status||'UNKNOWN')+' · PUBLIC / READ ONLY';g.className=LIVE_MARKET.status==='CONNECTED'?'g':LIVE_MARKET.status==='STALE'?'warn':'dim'}if(cur==='Markets')updateLiveMarketView();if(cur==='Showcase'){const n=$('#tc-source-label');if(n)n.textContent='Public feed · '+(LIVE_MARKET.status||'UNKNOWN')+' · '+(LIVE_MARKET.symbols||[]).join(', ')+' · paper results remain synthetic replay'}}catch{}};marketWs.onerror=()=>{};marketWs.onclose=e=>{if(e.code!==4401&&TOK&&marketWsToken===TOK)setTimeout(connectMarketFeed,3000)}}
 async function render(){timers.forEach(clearInterval);timers=[];document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.p==cur));
-const P=$('#page');try{S=await api('summary');hdr();const who=await api('whoami');$('#role').textContent='role: '+who.role;connectFeed();connectMarketFeed();
+const P=$('#page');try{S=await api('summary');hdr();wsbar();const who=await api('whoami');$('#role').textContent='role: '+who.role;connectFeed();connectMarketFeed();
 const f={'Control Room':sphRoute,'Showcase':showcase,'Command Center':cc,'Reactor':reactor,'Floor':floor,'Crew Pool':pool,'Tickets & Trace':tickets,'Markets':markets,'Research':research,'India D5':india,'Risk Console':riskp,'Connectors':conns,'Approvals':appr,'Reports':reports,'Backtests':bts,'Memory':memp,'Skills':skillp,'LLM Routing':llmp,'JEV':jevp}[cur]||cc;await f(P)}catch(e){if(e.status===401){feedStatus='offline';if(feed){feed.close();feed=null}login(P,TOK?'token rejected ('+esc(e.status)+')':'');return}P.innerHTML=sec('PAGE LOAD FAILED',`<p>${esc(e.detail||e.message||'Unexpected API error')}</p><button onclick="render()">Retry</button>`,'w3','error')}}
 
 async function showcase(P){
@@ -176,3 +176,39 @@ try{const r=await api('jev',{method:'POST',body:JSON.stringify({question:q,save_
 JLOG.push({who:'jev',html:r.status=='OK'?esc(r.answer)+`<br><span class="dim">advisory · ${esc(r.provider)}/${esc(r.model)} · tools: ${r.tools_used.join(', ')}</span>`:`<span class="warn">${r.status}</span> ${esc(r.refused||'')}`+(r.status!='REFUSED'?`<details><summary class="dim">read-only context gathered (${r.tools_used.join(', ')})</summary><pre style="white-space:pre-wrap;font-size:9px;max-height:200px;overflow:auto">${esc(JSON.stringify(r.context,null,1))}</pre></details>`:'')})}
 catch(e){JLOG.push({who:'jev',html:'<span class="bad">error '+e.status+'</span>'})}draw()};$('#js').onclick=send;$('#jq').onkeydown=e=>{if(e.key=='Enter')send()}}
 render();setInterval(async()=>{try{S=await api('summary');hdr()}catch(e){}},5000);
+
+
+// ---- workspace status strip (every page) and the page switcher (Ctrl/⌘ K) ------------------
+function wsbar(){
+  const s=S||{},ex=s.execution||{},k=s.kill||{},md=s.market_data||{},pv=s.provenance||{};
+  const el=$('#wsbar'); if(!el) return;
+  const chip=(tone,label)=>`<span class="wschip ${tone}">${esc(label)}</span>`;
+  // MODE and EXECUTION already sit in the nav badges on every page; the strip adds what those do not say:
+  // which data the screen is showing, what the strategy evidence is, and the kill state.
+  el.innerHTML=[
+    chip(md.status==='CONNECTED'?'live':'replay',md.status==='CONNECTED'?'DATA · LIVE PUBLIC · READ-ONLY':'DATA · NO LIVE FEED · REPLAY SAMPLE'),
+    chip('replay','STRATEGY EVIDENCE · '+(pv.data_status||'SYNTHETIC_REPLAY')),
+    chip(k.engaged?'danger':'ok','KILL · '+(k.engaged?'ENGAGED':'ARMED')),
+  ].join('');
+}
+let palIdx=0;
+function palItems(){const q=($('#cmdk-input')||{}).value||'';const s=q.trim().toLowerCase();return s?PAGES.filter(p=>p.toLowerCase().includes(s)):PAGES.slice();}
+function palRender(){const items=palItems();if(palIdx>=items.length)palIdx=Math.max(0,items.length-1);
+  const list=$('#cmdk-list');if(!list)return;
+  list.innerHTML=items.length?items.map((p,i)=>`<li role="option" aria-selected="${i===palIdx}" data-p="${esc(p)}" class="${i===palIdx?'on':''}">${esc(p)}</li>`).join(''):'<li class="none">no page matches</li>';
+  list.querySelectorAll('li[data-p]').forEach(li=>li.onclick=()=>palGo(li.dataset.p));
+}
+function palGo(p){palClose();location.hash=p;}
+function palOpen(){const o=$('#cmdk');if(!o)return;o.hidden=false;palIdx=0;$('#cmdk-input').value='';palRender();$('#cmdk-input').focus();}
+function palClose(){const o=$('#cmdk');if(o)o.hidden=true;}
+document.addEventListener('keydown',e=>{
+  const open=!$('#cmdk').hidden;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open?palClose():palOpen();return;}
+  if(!open)return;
+  if(e.key==='Escape'){e.preventDefault();palClose();}
+  else if(e.key==='ArrowDown'){e.preventDefault();palIdx++;palRender();}
+  else if(e.key==='ArrowUp'){e.preventDefault();palIdx--;palRender();}
+  else if(e.key==='Enter'){const it=palItems()[palIdx];if(it){e.preventDefault();palGo(it);}}
+});
+document.addEventListener('input',e=>{if(e.target&&e.target.id==='cmdk-input'){palIdx=0;palRender();}});
+const cmdkBtn=$('#cmdk-btn');if(cmdkBtn)cmdkBtn.onclick=palOpen;
