@@ -36,6 +36,10 @@ class AppendOnlyStore(abc.ABC):
     def latest_safety_action(self):
         """Return the latest global kill/owner-reset audit action across runs."""
         ...
+    @abc.abstractmethod
+    def latest_mode_state(self):
+        """Return the latest global durable mode record across runs, or None."""
+        ...
     def append_trace(self, r: TraceRow):
         self._insert("trace", (r.trace_id, r.ts.isoformat(), r.ticket_id, r.agent_id, r.crew, r.stage, r.msg_type, r.content,
                                json.dumps(list(r.evidence_refs)), None if r.confidence is None else str(r.confidence)))
@@ -83,6 +87,10 @@ class SQLiteStore(AppendOnlyStore):
     def latest_safety_action(self):
         with self._lock:
             return self.db.execute("SELECT action,detail,actor FROM audit_log WHERE action IN ('kill','kill_reset') ORDER BY seq DESC LIMIT 1").fetchone()
+    def latest_mode_state(self):
+        with self._lock:
+            row = self.db.execute("SELECT detail FROM audit_log WHERE action='mode_state' ORDER BY seq DESC LIMIT 1").fetchone()
+            return row[0] if row else None
 
 PG_TABLES = {t: c.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY") for t, c in TABLES.items()}
 PG_ORDER = {"trace": "ts, trace_id", "ledger": "seq", "risk_events": "seq", "audit_log": "seq"}
@@ -129,6 +137,10 @@ class PostgresStore(AppendOnlyStore):
         with self._lock:
             row = self.db.execute("SELECT action,detail,actor FROM audit_log WHERE action IN ('kill','kill_reset') ORDER BY seq DESC LIMIT 1").fetchone()
             return tuple(row) if row else None
+    def latest_mode_state(self):
+        with self._lock:
+            row = self.db.execute("SELECT detail FROM audit_log WHERE action='mode_state' ORDER BY seq DESC LIMIT 1").fetchone()
+            return row[0] if row else None
 
 def make_store(sqlite_path=":memory:", run_id: str | None = None) -> AppendOnlyStore:
     """DATABASE_URL (postgres://...) selects Postgres; otherwise SQLite. URL comes from env/.env only."""

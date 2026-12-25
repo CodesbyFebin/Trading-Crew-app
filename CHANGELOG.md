@@ -1,8 +1,17 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased] - 2026-10-24
+## [Unreleased] - 2026-12-26
+### Fixed
+- Documentation workflow: `scripts/build_docs_src.py` now rewrites `reports/LIVE_GATES.md`, `docs/trading-lifecycle.md` and `docs/assets/...` links when it copies README sections into `docs/`, and `trading-lifecycle.md` is in the mkdocs nav; `mkdocs build --strict` completes with 0 warnings.
+- `requirements.lock`: `opentelemetry-api` 1.45.1 -> 1.45.2 (pip-audit: CVE-2026-126360).
+- `.github/workflows/pages.yml`: the PR-docs `concurrency:` block was a flow mapping holding `${{ github.ref }}`, which is not valid YAML (the workflow could not load); rewritten in block style, and the docs workflow now also validates strict builds on pull requests.
 ### Added
+- Promotion statistics are validated: `crew.modes.Stats` rejects NaN, infinity, wrong types and negative day counts, and `gate()` returns a denial instead of raising when it is handed malformed statistics.
+- Durable mode state: `ModeController` writes every mode change to the append-only audit log (`mode_state`) and restores the last mode on start-up; unknown, unreadable or unverifiable state fails closed at PAPER, a live rung only restores while `LIVE_ENABLED=true`, and a promotion that cannot be recorded durably is refused.
+- `crew/evidence.py`: promotion statistics derived from the ledger, D4 result, drill report and walk-forward report with a sha256 digest; `/api/approvals` records the digest and `/api/mode` only honours an approval whose digest still matches.
+- CI security job: bandit (high severity), pip-audit on `requirements.lock`, and `scripts/check_secrets.py` (committed-credential scan); every workflow action is pinned to a commit SHA.
+### Added (2026-10-24)
 - Read-only Binance Spot public REST/WebSocket feed for live quotes and candles, status/freshness, reconnects, and authenticated API/UI delivery. Feed is isolated from strategy evaluation, paper fills, risk state and PnL; no account or order integration.
 ### Changed
 - Migrated FastAPI service startup and feed cleanup to the lifespan lifecycle, including cleanup if startup fails.

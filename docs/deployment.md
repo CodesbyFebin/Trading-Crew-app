@@ -29,7 +29,6 @@ docker compose up --build
 | Variable | Purpose | Default |
 |---|---|---|
 | `LIVE_ENABLED` | opt-in mode-promotion flag; not an order capability by itself | `false` |
-| `BINANCE_TESTNET_API_KEY` / `BINANCE_TESTNET_API_SECRET` | optional credentials for the isolated Binance Spot Testnet client only | unset |
 | `CREW_OWNER_TOKEN` / `CREW_OPERATOR_TOKEN` / `CREW_VIEWER_TOKEN` | API role tokens | none (required) |
 | `CREW_APPROVAL_HMAC_KEY` | signs owner approvals | none (approvals cannot be signed) |
 | `CREW_OWNER_TOTP_SECRET` | optional TOTP for owner actions | unset = disabled |
@@ -45,9 +44,3 @@ Files:
 - `config/limits.json`: hard risk limits (immutable at runtime).
 - `config/llm_routing.json`: providers, fallback order and agent-to-model mapping.
 - `config/llm_sources.json`: the verified model-list snapshot.
-
-### Binance Spot Testnet contract checks
-
-`crew.binance_testnet.BinanceSpotTestnet` is a standalone, fixed-host client for Binance Spot Testnet. It is not wired into the strategy engine or live connector registry, cannot be configured with a production host, supports limit orders only, validates current exchange quantity/price filters, and uses a client order ID. A network timeout after submitting an order is an ambiguous outcome; query by client order ID before any retry.
-
-The client defaults to no network activity until a method is called. For an account-authentication check, create a **Testnet-only** key on Binance Spot Testnet and set `BINANCE_TESTNET_API_KEY` and `BINANCE_TESTNET_API_SECRET` in your shell, then run a local Python call to `BinanceSpotTestnet().account()`. Never use a production key in these variables. Offline contract tests do not count as a remote Testnet pass, and Testnet success does not qualify a production strategy or live account. No production trading route is provided.

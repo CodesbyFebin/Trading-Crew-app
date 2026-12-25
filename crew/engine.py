@@ -37,7 +37,7 @@ class CrewSystem:
         self.store = store if store is not None else SQLiteStore(db); self.reg = Registry(); self.kill = KillSwitch(); self._commit_lock = threading.Lock(); self._kill_alock = None
         self.limits = Limits(LIMITS); self.auditor = LimitsAuditor(self.limits, LIMITS)
         self.risk = RiskEngine(self.limits, self.kill, self.auditor)
-        self.modes = ModeController(); self.main = MainGrok(self.reg, self.store)
+        self.modes = ModeController(store=self.store); self.main = MainGrok(self.reg, self.store)
         self.config = ConfigStore(); self.config.commit({"limits_sha256": self.limits.sha256, "start_equity": str(START_EQUITY),
                                                          "fee_rate": str(FEE_RATE), "strategy": f"ema{fast}/{slow} cross + regime quorum (slope>{slope})"}, "system", "boot")
         self.connectors = all_connectors(); self.result: dict = {}; self.approvals: list = []

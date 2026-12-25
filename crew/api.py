@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 from .auth import Role, require, Forbidden
 from .engine import CrewSystem, ROOT
 from .models import Approval
-from .modes import Mode, LADDER, gate, Stats
+from .modes import Mode, LADDER, gate
+from . import evidence
 from .desks_synthetic import DESKS, DeskLocked
 from . import drills, desk_d5, skills as skills_mod, backtest as backtest_mod
 from .store import make_store
@@ -343,12 +344,17 @@ def get_mode(authorization: str | None = H):
         "promotion_policy": "verified evidence + signed approval + configured venue execution",
         "execution": execution_status("binance"), "log": SYS.modes.log})
 class ModeIn(BaseModel): mode: str; desk: str | None = None
+def _derived_evidence():
+    """Promotion statistics come from stored artefacts only (ledger, D4 result, drills, backtests)."""
+    return evidence.derive_stats(SYS.store, SYS.result, DRILLS, _backtests())
 def _promotion_evidence(to: Mode):
     subject = f"promote:{SYS.modes.mode.value}->{to.value}"
     row = next((x for x in reversed(SYS.approvals) if x.get("subject") == subject), None)
     approval = None if row is None else Approval(row["subject"], row["approver"], row["decision"], row["ts"], row["signature"])
-    stats = getattr(SYS, "mode_stats", Stats())
-    return stats if isinstance(stats, Stats) else Stats(), approval
+    stats, ev = _derived_evidence()
+    if row is not None and (row.get("gate_result") or {}).get("evidence_digest") != ev["digest"]:
+        approval = None   # the signed approval was given for different evidence; it does not carry over
+    return stats, approval, ev
 @app.post("/api/mode")
 def post_mode(body: ModeIn, authorization: str | None = H, x_totp: str | None = TOTP):
     r = auth(authorization,"mode_change", x_totp)
@@ -363,9 +369,11 @@ def post_mode(body: ModeIn, authorization: str | None = H, x_totp: str | None = 
             SYS.store.audit(r.value, "mode_rejected", f"{body.desk} {to.value}: desk locked"); raise HTTPException(403, str(e))
         SYS.store.audit(r.value, "desk_mode", f"{body.desk} {to.value}")
         return {"desk": body.desk, "mode": "REPLAY"}
-    if LADDER.index(to) <= LADDER.index(SYS.modes.mode): SYS.modes.mode = to
+    ev = None
+    if LADDER.index(to) <= LADDER.index(SYS.modes.mode):
+        SYS.modes.set_mode(to, f"api:{r.value}")
     else:
-        stats, approval = _promotion_evidence(to)
+        stats, approval, ev = _promotion_evidence(to)
         g = gate(SYS.modes.mode, to, stats, approval)
         reasons = list(g.reasons)
         if g.allowed and LADDER.index(to) > LADDER.index(Mode.PAPER):
@@ -373,11 +381,12 @@ def post_mode(body: ModeIn, authorization: str | None = H, x_totp: str | None = 
             if not readiness["order_submission_available"]:
                 reasons.append("venue execution client is not configured")
         if not reasons and g.allowed:
-            SYS.modes.mode = to
-        else:
-            SYS.store.audit(r.value, "mode_rejected", f"{to.value}: gate denied: {'; '.join(reasons)}")
-            raise HTTPException(403, {"gate_reasons": reasons})
-    SYS.store.audit(r.value, "mode", to.value); return {"mode": SYS.modes.mode.value}
+            reasons = list(SYS.modes.promote(to, stats, approval).reasons)
+        if reasons:
+            SYS.store.audit(r.value, "mode_rejected", f"{to.value}: gate denied: {'; '.join(reasons)} [evidence {ev['digest']}]")
+            raise HTTPException(403, {"gate_reasons": reasons, "evidence": ev})
+    SYS.store.audit(r.value, "mode", to.value)
+    return {"mode": SYS.modes.mode.value, "evidence_digest": ev["digest"] if ev else None}
 class KillIn(BaseModel): reason: str = "manual kill"
 @app.post("/api/kill")
 def kill(body: KillIn, authorization: str | None = H):
@@ -406,11 +415,10 @@ def approve(body: ApprIn, authorization: str | None = H, x_totp: str | None = TO
     if body.subject.startswith("promote:") and "->" in body.subject:
         try:
             frm, to = body.subject[8:].split("->")
-            stats = getattr(SYS, "mode_stats", Stats())
-            if not isinstance(stats, Stats):
-                stats = Stats()
+            stats, ev = _derived_evidence()
             g = gate(Mode(frm), Mode(to), stats, a)
-            rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons)}
+            rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons),
+                                  "evidence_digest": ev["digest"], "evidence": ev}
         except ValueError: raise HTTPException(400, "bad promote subject")
     SYS.approvals.append(rec); SYS.store.audit(r.value, "approval", f"{a.subject} {a.decision}"); return rec
 @app.get("/api/audit")

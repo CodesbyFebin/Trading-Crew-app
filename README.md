@@ -501,7 +501,7 @@ JSON Schemas for all request bodies and typed models are in [`schemas/`](schemas
 | POST | `/api/drills/run` | operator | re-run the safety drills |
 | GET/POST | `/api/connectors`, `/api/connectors/{name}/test` | view | connector health and contract tests |
 | GET/POST | `/api/configs`, `/api/configs/rollback/{ver}` | owner | versioned config (risk limits are rejected) |
-| GET/POST | `/api/mode` | owner | mode ladder; promotions require evidence and signed approval; no live-evidence source is wired |
+| GET/POST | `/api/mode` | owner | mode ladder; promotions require evidence and signed approval. Promotion statistics are derived from the append-only ledger, the D4 result, the drill report and the backtest report (`crew/evidence.py`), never from caller-supplied numbers; the response carries the evidence digest the gate used, and a signed approval is only honoured while that digest is unchanged |
 | POST | `/api/kill` | operator | engage the kill switch |
 | POST | `/api/kill/reset` | owner | clear the kill with an HMAC-signed approval (and TOTP when configured) |
 | GET/POST | `/api/approvals` | owner | signed approvals |

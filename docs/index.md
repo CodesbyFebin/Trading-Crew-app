@@ -1,6 +1,6 @@
 # Trading Crew
 
-<img width="1672" height="940" alt="image" src="https://github.com/user-attachments/assets/0e7c52fd-1277-4237-8bf1-e36a57bcb0d1" />
+![Illustrative Trading Crew research dashboard banner — not a live screenshot](assets/trading-crew-readme-hero.jpg)
 
 [![CI](https://github.com/CodesbyFebin/Trading-Crew-app/actions/workflows/ci.yml/badge.svg)](https://github.com/CodesbyFebin/Trading-Crew-app/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/LICENSE)
@@ -10,7 +10,7 @@
 
 ---
 
-> **Verification status.** Public Binance Spot prices and candles can stream live, without credentials. That feed is read-only and is not connected to strategy evaluation or portfolio accounting. The bundled strategy results use synthetic or replay data. The production authenticated account and order lifecycle is not qualified: see [the live-gate report](reports/LIVE_GATES.md). No strategy profitability is claimed. Trading can lose all of your capital.
+> **Verification status.** Public Binance Spot prices and candles can stream live, without credentials. That feed is read-only and is not connected to strategy evaluation or portfolio accounting. The bundled strategy results use synthetic or replay data. The production authenticated account and order lifecycle is not qualified: see [the live-gate report](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/reports/LIVE_GATES.md). No strategy profitability is claimed. Trading can lose all of your capital.
 > Nothing here is financial advice, and the project makes **no profit claims of any kind**.
 
 Trading Crew is an open-source Python/FastAPI application that models a "crew" of 50 small, typed, deterministic agents.
@@ -20,7 +20,7 @@ and trace record every decision.
 
 **Repository topics:** dashboard, python, risk-management, websocket, market-data.
 
-**Verification scope:** automated tests and local drills cover application behavior and offline execution contracts. They do not establish production readiness, exchange order capability, or profitable performance. The current gate-by-gate status and evidence are maintained in [`reports/LIVE_GATES.md`](reports/LIVE_GATES.md).
+**Verification scope:** automated tests and local drills cover application behavior and offline execution contracts. They do not establish production readiness, exchange order capability, or profitable performance. The current gate-by-gate status and evidence are maintained in [`reports/LIVE_GATES.md`](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/reports/LIVE_GATES.md).
 
 The D4 replay now reports causal trend, volatility and spread labels and groups closed paper outcomes by the regime at entry.
 This report is descriptive only: it does not route strategies, and the bundled synthetic sample is too short to establish an edge.
@@ -46,7 +46,7 @@ The script creates a virtual environment, runs tests and safety drills, runs the
 on `http://127.0.0.1:8795`. If no session tokens are configured, generated local-only tokens are saved to
 `var/session.env` (mode 600, gitignored). **No exchange keys or network trading connection are used.** The optional default market feed connects only to Binance public market-data endpoints.
 
-See [Quickstart](#quickstart), [safety architecture](#safety-architecture), [known limitations](#audit-summary-and-known-limitations),
+See [Quickstart](#quickstart), [safety architecture](#safety-architecture), [end-to-end lifecycle coverage](trading-lifecycle.md), [known limitations](#audit-summary-and-known-limitations),
 and the [17-page dashboard screenshots](https://github.com/CodesbyFebin/Trading-Crew-app/tree/main/screenshots).
 
 ---
