@@ -14,7 +14,7 @@ Nothing here places a real-money order. `TestnetVenue` wraps the testnet-only RE
 """
 from __future__ import annotations
 
-import enum, json, re, time
+import enum, hashlib, json, re, time
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 
@@ -113,10 +113,13 @@ class Lease:
 
 class Oms:
     """Event-sourced order book. Rebuilds its state from the append-only log on construction."""
-    def __init__(self, store, venue=None, lease: Lease | None = None, token: int | None = None, now_ms: int | None = None):
+    def __init__(self, store, venue=None, lease: Lease | None = None, token: int | None = None, now_ms: int | None = None,
+                 proof=None, proof_context: dict | None = None):
         if venue is not None and (lease is None or token is None):
             raise OmsError("an execution writer (with a venue) must hold a lease and its fencing token")
         self.store, self.venue, self.lease, self.token = store, venue, lease, token
+        self.proof = proof                      # crew.proof.ReceiptLog, or None: no signed receipts
+        self.proof_context = dict(proof_context or {})
         self.orders: dict[str, Order] = {}
         self.fill_keys: set[str] = set()
         self.events = 0
@@ -187,6 +190,27 @@ class Oms:
         else:
             self.store.append_order_event(oid, event, detail, None)
         self._commit(oid, event, detail, new)
+        if new is not None: self._receipt(oid, event, detail, self.orders.get(oid))
+
+    DECISION = {"submit": "PENDING", "submitted": "PENDING", "ack": "PENDING", "fill": "APPROVED",
+                "cancel": "KILLED", "expire": "REJECTED", "reject": "REJECTED", "unknown": "PENDING"}
+
+    def _receipt(self, oid: str, event: str, detail: dict, order: Order | None) -> None:
+        """One signed receipt per OMS order transition. The receipt is written after the event is
+        durable, so the receipt log and the order log can be cross-checked by order_intent_hash."""
+        if self.proof is None or order is None: return
+        ctx = self.proof_context
+        def h(obj) -> str: return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+        intent = {"client_order_id": oid, "event": event, "state": order.state.value, "symbol": order.symbol,
+                  "side": order.side, "qty": str(order.qty), "price": None if order.price is None else str(order.price),
+                  "filled_qty": str(order.filled_qty), "avg_price": str(order.avg_price)}
+        self.proof.append(execution_mode=ctx.get("execution_mode", "PAPER"),
+                          strategy_version=ctx.get("strategy_version", "oms-v1"),
+                          market_data_hash=ctx.get("market_data_hash", ""),
+                          policy_hash=ctx.get("policy_hash", ""),
+                          risk_decision=self.DECISION[event], approval_id=ctx.get("approval_id", ""),
+                          order_intent_hash=h(intent),
+                          execution_receipt_hash=h(detail) if event == "fill" else "")
 
     # ---- commands ------------------------------------------------------------------------
     def submit(self, client_order_id: str, symbol: str, side: str, qty, price=None) -> Order:

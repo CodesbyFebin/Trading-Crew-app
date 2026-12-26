@@ -1,6 +1,13 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC7 receipts for OMS and kill actions)
+### Added
+- `Oms(..., proof=log, proof_context=...)` emits one signed `crew-proof/v1` receipt per order transition (submit/submitted/ack = PENDING, fill = APPROVED, cancel = KILLED, expire/reject = REJECTED), with the order-intent hash covering the order state and the execution hash covering the fill. A duplicate fill emits nothing. Receipts carry the `:oms` strategy-version suffix.
+- `CrewSystem.engage_kill` and `reset_kill` write a `kill-switch-v1` receipt (KILLED / APPROVED); a receipt failure is recorded in `receipt_errors` and never blocks the kill.
+- `result["receipts"]["count"]` now counts OMS and decision receipts together.
+- Tests: OMS transition receipts, kill/reset receipts, receipt-failure-does-not-block-kill.
+
 ## [Unreleased] - 2026-12-26 (RC7 OMS integration, RC8 multi-symbol + cost-adjusted research, RC10 backup)
 ### Added
 - Engine: every D4 paper fill is recorded as a durable OMS order (submit -> submitted -> acknowledged -> filled) in the append-only `order_events` log; `result["oms"]` reports the count and a restart rebuilds the same orders. The fill receipt's order-intent hash now includes the OMS client_order_id.
