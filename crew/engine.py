@@ -27,9 +27,10 @@ START_EQUITY = D("10000")
 class CrewSystem:
     def __init__(self, db=":memory:", fast=20, slow=60, slope=D("0.0001"), store: AppendOnlyStore | None = None,
                  memory: SharedMemory | None = None, eval_start_ts: int | None = None, eval_end_ts: int | None = None,
-                 proof=None):
+                 proof=None, oms=None):
         self.fast, self.slow, self.slope = fast, slow, D(str(slope))
         self.proof = proof          # crew.proof.ReceiptLog, or None when no signing key is configured
+        self.oms = oms              # crew.oms.Oms; created on the same store below when not supplied
         if eval_start_ts is not None and eval_end_ts is not None and eval_start_ts > eval_end_ts:
             raise ValueError("evaluation window start must not exceed end")
         self.eval_start_ts, self.eval_end_ts = eval_start_ts, eval_end_ts
@@ -40,6 +41,9 @@ class CrewSystem:
         self.limits = Limits(LIMITS); self.auditor = LimitsAuditor(self.limits, LIMITS)
         self.risk = RiskEngine(self.limits, self.kill, self.auditor)
         self.modes = ModeController(store=self.store); self.main = MainGrok(self.reg, self.store)
+        if self.oms is None:
+            from .oms import Oms
+            self.oms = Oms(self.store)
         self.config = ConfigStore(); self.config.commit({"limits_sha256": self.limits.sha256, "start_equity": str(START_EQUITY),
                                                          "fee_rate": str(FEE_RATE), "strategy": f"ema{fast}/{slow} cross + regime quorum (slope>{slope})"}, "system", "boot")
         self.connectors = all_connectors(); self.result: dict = {}; self.approvals: list = []
@@ -322,10 +326,28 @@ class CrewSystem:
             self.result["archive_sha256"] = await self.reg["S50"].run(lambda: hashlib.sha256(json.dumps(
                 {t: self.store.rows(t) for t in ("trace","ledger","risk_events","audit_log")}, default=str).encode()).hexdigest())
         asyncio.run(tail())
+        self.result["oms"] = self._record_orders(d4)
         self.result["receipts"] = self._emit_receipts(d4, syn)
         self.result["agents_invoked"] = sorted(a.agent_id for a in self.reg.all() if a.calls)
         self._remember()
         return self.result
+
+    def _order_id(self, i: int) -> str:
+        return f"d4-{str(self.store.run_id)[:16]}-{i:03d}"
+
+    def _record_orders(self, d4: dict) -> dict:
+        """Every D4 paper fill becomes a durable OMS order: submit -> submitted -> acknowledged -> filled.
+        The OMS log (order_events) is the append-only record; a restart rebuilds the same orders."""
+        if self.oms is None: return {"status": "NOT_CONFIGURED", "orders": 0, "filled": 0}
+        from .oms import OrderState
+        n = 0
+        for i, f in enumerate(d4.get("fill_log", [])):
+            cid = self._order_id(i)
+            self.oms.submit(cid, f["symbol"], f["side"], f["qty"], f["px"])
+            self.oms.mark_submitted(cid); self.oms.acknowledge(cid, "paper")
+            self.oms.fill(cid, f"fill-{i:03d}", f["qty"], f["px"]); n += 1
+        filled = sum(1 for o in self.oms.orders.values() if o.state is OrderState.FILLED)
+        return {"status": "RECORDED", "orders": n, "filled": filled}
 
     def _emit_receipts(self, d4: dict, syn: dict) -> dict:
         """One signed crew-proof/v1 receipt per D4 decision: every paper fill and every risk veto.
@@ -337,10 +359,11 @@ class CrewSystem:
         def h(obj) -> str: return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
         n = 0
         try:
-            for f in d4.get("fill_log", []):
+            for i, f in enumerate(d4.get("fill_log", [])):
                 self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
                                   policy_hash=policy, risk_decision="APPROVED",
-                                  order_intent_hash=h({k: f[k] for k in ("ts", "symbol", "side", "qty", "px") if k in f}),
+                                  order_intent_hash=h({"client_order_id": self._order_id(i),
+                                                       **{k: f[k] for k in ("ts", "symbol", "side", "qty", "px") if k in f}}),
                                   execution_receipt_hash=h(f)); n += 1
             for v in d4.get("vetoes", []):
                 self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,

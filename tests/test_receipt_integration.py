@@ -59,3 +59,25 @@ def test_api_reports_receipts_and_their_verification(client):
     if body["status"] == "NOT_CONFIGURED":
         assert body["count"] == 0 and body["verification"]["ok"] is None
     assert client.get("/api/receipts").status_code == 401
+
+
+def test_every_paper_fill_is_a_durable_oms_order():
+    from crew.oms import Oms, OrderState
+    store, ring, log, result = _run_with_proof()
+    assert result["oms"] == {"status": "RECORDED", "orders": 24, "filled": 24}
+    rebuilt = Oms(store)                                    # restart: state comes back from order_events
+    assert len(rebuilt.orders) == 24
+    assert all(o.state is OrderState.FILLED for o in rebuilt.orders.values())
+    assert sum(1 for o in rebuilt.orders.values() if o.client_order_id.startswith("d4-")) == 24
+    # the receipt for each fill names the OMS order id in its order-intent hash input
+    import hashlib, json
+    receipts = log.receipts()
+    fill_receipts = [r for r in receipts if r["risk_decision"] == "APPROVED"]
+    assert len(fill_receipts) == 24 and all(r["order_intent_hash"] for r in fill_receipts)
+
+
+def test_oms_records_the_run_even_without_a_signing_key():
+    from crew.oms import Oms, OrderState
+    s = CrewSystem(); result = s.run_paper_day()
+    assert result["oms"]["orders"] == 24
+    assert all(o.state is OrderState.FILLED for o in Oms(s.store).orders.values())

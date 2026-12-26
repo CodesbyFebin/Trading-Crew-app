@@ -1,0 +1,31 @@
+{
+ "columns": [
+  "open_time",
+  "open",
+  "high",
+  "low",
+  "close",
+  "volume",
+  "close_time",
+  "trades",
+  "taker_buy_base",
+  "taker_buy_quote"
+ ],
+ "fetched_at": "2026-12-26T00:08:43.767486+00:00",
+ "interval": "1h",
+ "qa": {
+  "crossed_bars": 0,
+  "duplicates": 0,
+  "first_open_time": 1735689600000,
+  "gaps": 0,
+  "last_open_time": 1738364400000,
+  "non_positive_prices": 0,
+  "out_of_order": 0,
+  "rows": 744
+ },
+ "rows": 744,
+ "schema": "crew-dataset/v1",
+ "sha256": "acdf9e471ce4c7a89d7228f4b9dd34a1374f2df6fde96fef609c83f626dd1005",
+ "source": "https://data-api.binance.vision/api/v3/klines",
+ "symbol": "BNBUSDT"
+}

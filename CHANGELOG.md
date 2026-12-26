@@ -1,6 +1,19 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC7 OMS integration, RC8 multi-symbol + cost-adjusted research, RC10 backup)
+### Added
+- Engine: every D4 paper fill is recorded as a durable OMS order (submit -> submitted -> acknowledged -> filled) in the append-only `order_events` log; `result["oms"]` reports the count and a restart rebuilds the same orders. The fill receipt's order-intent hash now includes the OMS client_order_id.
+- `crew/ml.py`: `trading_metrics()` prices a long-only rule on the out-of-sample bars with a `cost_bps` charge on every position change; `evaluate()` reports it for the model and both baselines; `scripts/train_eval.py --cost-bps`.
+- Dataset workflow: `multi-symbol` job (ETHUSDT, BNBUSDT) alongside the multi-period job. Both artifacts verified against their manifests and committed under `research_data/`.
+- `scripts/eval_all.py`: evaluates every dataset under `research_data/` and writes `reports/examples/ml-multisymbol-example.json`.
+- `scripts/backup_db.py`: sqlite online backup + sha256/row-count manifest, `verify`, and `restore` that refuses to overwrite; `tests/test_backup.py`.
+### Research result (2025-01, 1h, n=560 out-of-sample each, 10 bps per position change)
+- BTCUSDT accuracy 0.4661, log loss 0.7524 vs majority 0.6962, net return -0.1701 (buy-and-hold +0.0466).
+- ETHUSDT accuracy 0.5268, log loss 0.8167 vs majority 0.6966, net return -0.2703.
+- BNBUSDT accuracy 0.4857, log loss 0.7331 vs majority 0.6979, net return -0.2006.
+- No symbol shows an edge; the model remains ineligible for live trading.
+
 ## [Unreleased] - 2026-12-26 (RC6 packaging + SBOM; RC4 Testnet kill control)
 ### Added
 - `scripts/sbom.py`: CycloneDX 1.5 SBOM from `requirements.lock` (one pypi-purl component per pin, lock sha256, build provenance from the GitHub environment). Wired into the CI security job (artifact) and the release job (published with SHA256SUMS).
