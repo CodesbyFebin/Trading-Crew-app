@@ -1,0 +1,48 @@
+name: testnet
+# Operator-dispatched Spot Testnet safety run. Needs repository secrets BINANCE_TESTNET_API_KEY and
+# BINANCE_TESTNET_API_SECRET (a dedicated Testnet account, never production keys). Without them the job
+# stops with an explicit error and runs nothing. Public Testnet endpoint only; no production URL exists
+# in crew.binance_testnet. No real-money order can be placed by this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "reconcile (read the venue and report drift) or kill (cancel the listed Testnet orders)"
+        type: choice
+        options: [reconcile, kill]
+        default: reconcile
+      symbol:
+        description: "Binance Spot Testnet symbol"
+        required: true
+        default: "BTCUSDT"
+permissions: {contents: read}
+jobs:
+  testnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5
+        with: {python-version: "3.13"}
+      - run: pip install -r requirements.lock
+      - name: Spot Testnet safety CLI (reconcile / kill)
+        env:
+          BINANCE_TESTNET_API_KEY: ${{ secrets.BINANCE_TESTNET_API_KEY }}
+          BINANCE_TESTNET_API_SECRET: ${{ secrets.BINANCE_TESTNET_API_SECRET }}
+          ACTION: ${{ inputs.action }}
+          SYMBOL: ${{ inputs.symbol }}
+        run: |
+          if [ -z "$BINANCE_TESTNET_API_KEY" ] || [ -z "$BINANCE_TESTNET_API_SECRET" ]; then
+            echo "::error::Testnet credentials are not configured (repository secrets BINANCE_TESTNET_API_KEY / BINANCE_TESTNET_API_SECRET). Nothing was run."
+            exit 1
+          fi
+          # a fresh durable ledger for this run; the CLI takes a lease on it and releases it at the end
+          python -c "from crew.store import make_store; make_store('/tmp/testnet-ledger.db')"
+          if [ "$ACTION" = "kill" ]; then
+            python scripts/testnet_safety.py kill --ledger /tmp/testnet-ledger.db --symbol "$SYMBOL" --confirm-testnet-cancel | tee testnet-result.json
+          else
+            python scripts/testnet_safety.py reconcile --ledger /tmp/testnet-ledger.db --symbol "$SYMBOL" | tee testnet-result.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        if: always()
+        with: {name: testnet-result, path: testnet-result.json, if-no-files-found: ignore}

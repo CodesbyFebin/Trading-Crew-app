@@ -21,4 +21,5 @@ nav:
   - Reference results: results.md
   - Research extracts: research-extracts.md
   - Research skill format: research-skill-format.md
+  - Trading lifecycle: trading-lifecycle.md
 markdown_extensions: [tables, admonition, toc]

@@ -7,7 +7,12 @@ secs = {m.group(1): m for m in re.finditer(r"^## (.+)$", readme, re.M)}
 def sec(title):
     m = secs[title]; nxt = [x.start() for x in secs.values() if x.start() > m.start()]
     return readme[m.start(): min(nxt) if nxt else len(readme)].replace("---\n", "").strip() + "\n"
+_BLOB = "https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/"
 def fix(t): return t.replace("](schemas/)", "](schemas.md)").replace("](reports/AUDIT.md)", "](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/reports/AUDIT.md)") \
+    .replace("](reports/LIVE_GATES.md)", f"]({_BLOB}reports/LIVE_GATES.md)") \
+    .replace("](../reports/LIVE_GATES.md)", f"]({_BLOB}reports/LIVE_GATES.md)") \
+    .replace("](docs/trading-lifecycle.md)", "](trading-lifecycle.md)") \
+    .replace("](docs/assets/", "](assets/") \
     .replace("](CONTRIBUTING.md)", "](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/CONTRIBUTING.md)") \
     .replace("](AGENTS.md)", "](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/AGENTS.md)") \
     .replace("](SECURITY.md)", "](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/SECURITY.md)") \

@@ -26,8 +26,12 @@ START_EQUITY = D("10000")
 
 class CrewSystem:
     def __init__(self, db=":memory:", fast=20, slow=60, slope=D("0.0001"), store: AppendOnlyStore | None = None,
-                 memory: SharedMemory | None = None, eval_start_ts: int | None = None, eval_end_ts: int | None = None):
+                 memory: SharedMemory | None = None, eval_start_ts: int | None = None, eval_end_ts: int | None = None,
+                 proof=None, oms=None):
         self.fast, self.slow, self.slope = fast, slow, D(str(slope))
+        self.proof = proof          # crew.proof.ReceiptLog, or None when no signing key is configured
+        self.receipt_errors: list[str] = []
+        self.oms = oms              # crew.oms.Oms; created on the same store below when not supplied
         if eval_start_ts is not None and eval_end_ts is not None and eval_start_ts > eval_end_ts:
             raise ValueError("evaluation window start must not exceed end")
         self.eval_start_ts, self.eval_end_ts = eval_start_ts, eval_end_ts
@@ -37,7 +41,13 @@ class CrewSystem:
         self.store = store if store is not None else SQLiteStore(db); self.reg = Registry(); self.kill = KillSwitch(); self._commit_lock = threading.Lock(); self._kill_alock = None
         self.limits = Limits(LIMITS); self.auditor = LimitsAuditor(self.limits, LIMITS)
         self.risk = RiskEngine(self.limits, self.kill, self.auditor)
-        self.modes = ModeController(); self.main = MainGrok(self.reg, self.store)
+        self.modes = ModeController(store=self.store); self.main = MainGrok(self.reg, self.store)
+        if self.oms is None:
+            from .oms import Oms
+            self.oms = Oms(self.store, proof=self.proof,
+                           proof_context={"execution_mode": "PAPER",
+                                          "strategy_version": f"d4-ema{self.fast}/{self.slow}-slope{self.slope}:oms",
+                                          "policy_hash": self.limits.sha256})
         self.config = ConfigStore(); self.config.commit({"limits_sha256": self.limits.sha256, "start_equity": str(START_EQUITY),
                                                          "fee_rate": str(FEE_RATE), "strategy": f"ema{fast}/{slow} cross + regime quorum (slope>{slope})"}, "system", "boot")
         self.connectors = all_connectors(); self.result: dict = {}; self.approvals: list = []
@@ -59,7 +69,9 @@ class CrewSystem:
             # Persist the reset first. If the audit store is unavailable, the kill remains
             # engaged in memory and the previous durable KILL event still wins on restart.
             self.store.audit(actor, "kill_reset", f"subject=kill:reset;ts={approval.ts};signature={approval.signature}")
-            return self.kill.reset(approval)
+            ok = self.kill.reset(approval)
+            if ok: self._action_receipt("APPROVED", "kill:reset", f"actor={actor};ts={approval.ts}")
+            return ok
 
     # Kill/fill serialisation. _commit_lock is a plain threading.Lock that is NEVER held across
     # an await: it covers only the synchronous "is kill engaged? -> record fill" step and the
@@ -72,6 +84,19 @@ class CrewSystem:
         with self._commit_lock:
             self.kill.engage(reason, list(self.desks), list(self.main.tickets.values()))
             self.store.append_risk(RiskEvent("KILL", None, reason, "CRITICAL")); self.store.audit(actor, "kill", reason)
+            self._action_receipt("KILLED", "kill", f"actor={actor};reason={reason}")
+
+    def _action_receipt(self, decision: str, kind: str, detail: str) -> None:
+        """Signed receipt for an administrative safety action (kill engage / kill reset). A receipt
+        failure never blocks the safety action; it is recorded in self.receipt_errors."""
+        if self.proof is None: return
+        try:
+            self.proof.append(execution_mode=self.modes.mode.value, strategy_version="kill-switch-v1",
+                              market_data_hash="", policy_hash=self.limits.sha256, risk_decision=decision,
+                              order_intent_hash=hashlib.sha256(json.dumps(
+                                  {"kind": kind, "detail": detail}, sort_keys=True).encode()).hexdigest())
+        except Exception as e:
+            self.receipt_errors.append(f"{kind}: {type(e).__name__}: {e}")
 
     async def _engage_kill_async(self, reason, actor):
         async with self._kill_alock:
@@ -320,9 +345,73 @@ class CrewSystem:
             self.result["archive_sha256"] = await self.reg["S50"].run(lambda: hashlib.sha256(json.dumps(
                 {t: self.store.rows(t) for t in ("trace","ledger","risk_events","audit_log")}, default=str).encode()).hexdigest())
         asyncio.run(tail())
+        n0 = len(self.proof.receipts()) if self.proof is not None else 0
+        self.result["oms"] = self._record_orders(d4)
+        self.result["receipts"] = self._emit_receipts(d4, syn)
+        if self.proof is not None and self.result["receipts"].get("status") == "EMITTED":
+            self.result["receipts"]["count"] = len(self.proof.receipts()) - n0     # OMS + decision receipts
         self.result["agents_invoked"] = sorted(a.agent_id for a in self.reg.all() if a.calls)
         self._remember()
         return self.result
+
+    def _order_id(self, i: int) -> str:
+        return f"d4-{str(self.store.run_id)[:16]}-{i:03d}"
+
+    def _record_orders(self, d4: dict) -> dict:
+        """Every D4 paper fill becomes a durable OMS order: submit -> submitted -> acknowledged -> filled.
+        The OMS log (order_events) is the append-only record; a restart rebuilds the same orders."""
+        if self.oms is None: return {"status": "NOT_CONFIGURED", "orders": 0, "filled": 0}
+        from .oms import OrderState
+        if self.proof is not None:      # receipts carry the evidence of this run
+            self.oms.proof_context.update(market_data_hash=str(d4.get("source_sha256", "")),
+                                          execution_mode=self.result.get("mode", self.modes.mode.value),
+                                          policy_hash=self.limits.sha256)
+        n = 0
+        for i, f in enumerate(d4.get("fill_log", [])):
+            cid = self._order_id(i)
+            self.oms.submit(cid, f["symbol"], f["side"], f["qty"], f["px"])
+            self.oms.mark_submitted(cid); self.oms.acknowledge(cid, "paper")
+            self.oms.fill(cid, f"fill-{i:03d}", f["qty"], f["px"]); n += 1
+        filled = sum(1 for o in self.oms.orders.values() if o.state is OrderState.FILLED)
+        return {"status": "RECORDED", "orders": n, "filled": filled}
+
+    def _emit_receipts(self, d4: dict, syn: dict) -> dict:
+        """One signed crew-proof/v1 receipt per D4 decision: every paper fill and every risk veto.
+        No signing key configured means no receipts (reported as NOT_CONFIGURED, never faked)."""
+        if self.proof is None: return {"status": "NOT_CONFIGURED", "count": 0}
+        strategy = f"d4-ema{self.fast}/{self.slow}-slope{self.slope}"
+        mkt, policy = str(d4.get("source_sha256", "")), self.limits.sha256
+        mode = self.result.get("mode", self.modes.mode.value)
+        def h(obj) -> str: return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+        n = 0
+        try:
+            for i, f in enumerate(d4.get("fill_log", [])):
+                self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
+                                  policy_hash=policy, risk_decision="APPROVED",
+                                  order_intent_hash=h({"client_order_id": self._order_id(i),
+                                                       **{k: f[k] for k in ("ts", "symbol", "side", "qty", "px") if k in f}}),
+                                  execution_receipt_hash=h(f)); n += 1
+            for v in d4.get("vetoes", []):
+                self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
+                                  policy_hash=policy, risk_decision="VETOED", order_intent_hash=h(v)); n += 1
+            for ticket in self.main.tickets.values():
+                for previous_state, state, reason in ticket.history:
+                    if state not in ("REJECTED", "VETOED", "FAILED", "EXPIRED"):
+                        continue
+                    self.proof.append(execution_mode=mode, strategy_version=strategy, market_data_hash=mkt,
+                                      policy_hash=policy, risk_decision="REJECTED" if state == "REJECTED" else "VETOED",
+                                      order_intent_hash=h({"ticket": ticket.ticket_id, "state": state, "reason": reason, "previous_state": previous_state})); n += 1
+            for desk, rows in syn.items():
+                fixture = {"D1": "d1_prediction_markets.json", "D2": "d2_filings.json", "D3": "d3_tokens.json"}[desk]
+                digest = hashlib.sha256((ROOT / "fixtures" / fixture).read_bytes()).hexdigest()
+                for row in rows:
+                    # Research-only decisions cannot imply execution approval.
+                    self.proof.append(execution_mode="REPLAY", strategy_version=desk.lower()+"-research-v1",
+                                      market_data_hash=digest, policy_hash=policy, risk_decision="PENDING",
+                                      order_intent_hash=h(row)); n += 1
+            return {"status": "EMITTED", "count": n}
+        except Exception as e:      # never hide a failure: the run records it and the API reports it
+            return {"status": "FAILED", "count": n, "error": f"{type(e).__name__}: {e}"}
 
     def _remember(self):
         """Deterministic agents record what they measured into the single shared memory (no LLM involved)."""

@@ -22,3 +22,13 @@ def test_live_market_api_is_authenticated_read_only_and_has_no_execution_state(c
     assert candles.json()["candles"]
     assert client.get("/api/market-data/candles?symbol=BTCUSDT&interval=7", headers={"Authorization": "Bearer view-t"}).status_code == 400
     assert client.get("/api/market-data/candles?symbol=UNKNOWN&interval=60", headers={"Authorization": "Bearer view-t"}).status_code == 400
+
+
+def test_candles_endpoint_serves_the_configured_symbol_list_when_the_feed_is_disabled(client, monkeypatch):
+    monkeypatch.setattr(api, "LIVE_FEED", None)
+    monkeypatch.setenv("CREW_LIVE_MARKET_SYMBOLS", "BTCUSDT,ETHUSDT")
+    r = client.get("/api/market-data/candles?symbol=BTCUSDT&interval=900", headers={"Authorization": "Bearer view-t"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["data_status"] == "DISABLED" and body["candles"] == []
+    assert body["symbols"] == ["BTCUSDT", "ETHUSDT"]          # the showcase selector still has options

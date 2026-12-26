@@ -22,6 +22,11 @@
    "default": "",
    "title": "Signature",
    "type": "string"
+  },
+  "evidence_digest": {
+   "default": "",
+   "title": "Evidence Digest",
+   "type": "string"
   }
  },
  "required": [

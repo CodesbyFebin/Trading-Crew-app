@@ -19,3 +19,6 @@ site/
 # packaging outputs
 dist/
 build/
+
+# fetched market datasets (workflow artifacts, never committed)
+datasets/

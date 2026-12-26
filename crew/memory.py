@@ -55,14 +55,15 @@ class SharedMemory:
             self.db.commit()
     def write(self, f: Fact) -> int:
         q = ("INSERT INTO shared_memory(ts,agent_id,topic,kind,content,provenance,advisory,sha256) VALUES "
-             f"({','.join([self.ph]*8)})")
+             f"({','.join([self.ph]*8)})")  # nosec B608
         with self._lock:
             cur = self.db.execute(q, (f.ts, f.agent_id, f.topic, f.kind, f.content, f.provenance, int(f.advisory), f.sha256))
             if self.backend == "sqlite": self.db.commit()
         return self.count()
     def _q(self, where="", params=(), limit=200):
         with self._lock:
-            rows = self.db.execute(f"SELECT seq,ts,agent_id,topic,kind,content,provenance,advisory,sha256 FROM shared_memory {where} "
+            # `where` is built in read()/search() from fixed fragments; values are bound parameters
+            rows = self.db.execute(f"SELECT seq,ts,agent_id,topic,kind,content,provenance,advisory,sha256 FROM shared_memory {where} "  # nosec B608
                                    f"ORDER BY seq DESC LIMIT {int(limit)}", params).fetchall()
         return [dict(zip(("seq","ts","agent_id","topic","kind","content","provenance","advisory","sha256"), r)) | {"advisory": bool(r[7])} for r in rows]
     def read(self, topic: str | None = None, agent_id: str | None = None, limit=200):

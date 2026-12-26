@@ -53,7 +53,9 @@ def main(argv=None) -> int:
     for k in STRIP: os.environ.pop(k, None)
     os.environ.update(tok); os.environ.setdefault("LIVE_ENABLED", "false")
     os.environ.setdefault("CREW_MEMORY_PATH", str(d / "shared_memory.db"))
-    host = "0.0.0.0" if a.lan else "127.0.0.1"; port = a.port or free_port("127.0.0.1")
+    # loopback by default; --lan is an explicit opt-in
+    host = "0.0.0.0" if a.lan else "127.0.0.1"  # nosec B104
+    port = a.port or free_port("127.0.0.1")
     import uvicorn
     from crew.api import app
     srv = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
@@ -62,7 +64,8 @@ def main(argv=None) -> int:
     if a.headless: srv.run(); return 0
     th = threading.Thread(target=srv.run, daemon=True); th.start()
     for _ in range(240):
-        try: urllib.request.urlopen(url + "health/live", timeout=1); break
+        # url is http://127.0.0.1:<port>/ built in this function
+        try: urllib.request.urlopen(url + "health/live", timeout=1); break  # nosec B310
         except Exception: time.sleep(0.25)
     # The UI keeps its token in sessionStorage; hand it over via an init script, never in the URL.
     js = f"TOK={json.dumps(tok['CREW_VIEWER_TOKEN'])};sessionStorage.tok=TOK;"

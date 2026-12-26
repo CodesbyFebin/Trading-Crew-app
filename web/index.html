@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Read-only live public crypto market data with deterministic risk research, paper-only execution, append-only ledger and advisory-only LLM notes. No live orders.">
 <meta name="theme-color" content="#0a0818">
 <meta property="og:type" content="website"><meta property="og:title" content="Trading Crew (live data, paper execution)">
@@ -12,8 +12,8 @@
 <nav><span class="logo">TRADING<span class="hex">//</span>CREW</span>
 <span class="tabs" id="tabs"></span>
 <span class="badges"><b class="g" id="global-market-status">MARKET FEED · CONNECTING</b><b class="y" id="global-execution-status">EXECUTION · CHECKING</b><b class="p" id="global-mode-status">MODE · CHECKING</b></span>
-<span id="role" class="sub"></span></nav>
-<header id="hdr"></header>
-<div id="page"></div>
+<span id="role" class="sub"></span><button id="cmdk-btn" type="button" class="cmdkbtn" aria-label="Open the page switcher (Ctrl+K)">Pages · Ctrl+K</button></nav>
+<div id="wsbar" class="wsbar" role="status" aria-label="Workspace status"></div><div id="cmdk" class="cmdk" hidden role="dialog" aria-modal="true" aria-label="Switch page"><div class="cmdk-box"><input id="cmdk-input" placeholder="Jump to a page..." autocomplete="off" aria-label="Search pages" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="cmdk-list"><ul id="cmdk-list" role="listbox" aria-label="Pages"></ul><div class="cmdk-hint">Enter to open · Esc to close · Ctrl/⌘ K to reopen</div></div></div><header id="hdr"></header>
+<main id="page" tabindex="-1"></main>
 <footer><span>Trading can lose all capital. No profitability is claimed. Market page shows read-only public live prices; D4 fills and PnL remain a synthetic replay sample. Not financial advice.</span><span id="clock" class="clock"></span></footer>
 <script src="/static/vendor/lightweight-charts/lightweight-charts.standalone.production.js"></script><script src="/static/control_room.js"></script><script src="/static/sphere.js"></script><script src="/static/grokdesk.js"></script><script src="/static/app.js"></script></body></html>

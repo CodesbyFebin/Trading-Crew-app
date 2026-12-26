@@ -191,6 +191,21 @@ reads them back.
 - Secrets live only in `.env`, which is gitignored; `.env.example` lists the variables with empty values.
 - The application needs **no exchange keys at all**, and no key may ever have withdrawal permission.
 
+### 8. Signed decision receipts (`crew/proof.py`)
+A `crew-proof/v1` receipt records one decision: execution mode, strategy version, market-data hash, policy hash, risk
+decision, approval id, order-intent hash, execution-receipt hash, the previous receipt's hash, the signing `key_id` and
+an Ed25519 signature over the canonical body. Receipts chain by hash; `verify_chain()` and the standalone
+`scripts/verify_receipts.py receipts.jsonl keyring.json` detect an edited field, a removed link, a re-ordered chain, a
+retired or an unknown key. `scripts/new_proof_key.py` writes the private key (mode 600) outside the repository and adds
+only the public half to the keyring, so verification needs no secret. A key id is immutable and has a status: `retired`
+stops signing but keeps old receipts verifiable, `revoked` makes every receipt signed by it fail verification. Chain-head
+checkpoints (`make_checkpoint`, `verify_checkpoint`) are signed anchors stored apart from the receipt log: without one a
+chain with its last receipts removed is still a valid, shorter chain, with one the truncation is reported.
+
+With `CREW_PROOF_KEY_HEX`, `CREW_PROOF_KEY_ID` and `CREW_PROOF_KEYRING` set, the paper engine signs one receipt for every
+D4 paper fill and every risk veto and appends it to the append-only `receipts` table; `GET /api/receipts` returns the
+chain and its verification. Without a key nothing is emitted (`status: NOT_CONFIGURED`) — no placeholder receipts.
+
 ---
 
 ## Mode ladder
@@ -501,7 +516,7 @@ JSON Schemas for all request bodies and typed models are in [`schemas/`](schemas
 | POST | `/api/drills/run` | operator | re-run the safety drills |
 | GET/POST | `/api/connectors`, `/api/connectors/{name}/test` | view | connector health and contract tests |
 | GET/POST | `/api/configs`, `/api/configs/rollback/{ver}` | owner | versioned config (risk limits are rejected) |
-| GET/POST | `/api/mode` | owner | mode ladder; promotions require evidence and signed approval; no live-evidence source is wired |
+| GET/POST | `/api/mode` | owner | mode ladder; promotions require evidence and signed approval. Promotion statistics are derived from the append-only ledger, the D4 result, the drill report and the backtest report (`crew/evidence.py`), never from caller-supplied numbers; the response carries the evidence digest the gate used, and a signed approval is only honoured while that digest is unchanged |
 | POST | `/api/kill` | operator | engage the kill switch |
 | POST | `/api/kill/reset` | owner | clear the kill with an HMAC-signed approval (and TOTP when configured) |
 | GET/POST | `/api/approvals` | owner | signed approvals |
@@ -695,6 +710,41 @@ Set `CREW_LIVE_MARKET_DATA=true` (default) to enable the read-only Binance Spot 
 The feed is available at authenticated `GET /api/market-data`, `GET /api/market-data/candles`, and `WS /ws/market_data`. Its values are isolated from D4's replay engine, risk checks, fills and accounting. A connected price feed does **not** mean live trading, a verified strategy edge, or live portfolio data. Set `CREW_LIVE_MARKET_DATA=false` to disable it.
 
 Current execution-gate evidence and blockers are recorded in [`reports/LIVE_GATES.md`](reports/LIVE_GATES.md). The public feed is qualified for display only; it does not make the application live-trading ready.
+
+For research, `scripts/fetch_binance_klines.py` pages the same public kline endpoint into `datasets/<symbol>-<interval>-<start>_<end>/` (JSONL rows + `manifest.json` with the row sha256, count, time range and QA counters). This sandbox blocks the exchange hosts, so the supported path is the `dataset` GitHub Actions workflow (workflow_dispatch), which runs the same script and uploads the directory as an artifact. `crew/datasets.py` recomputes the hash on load and refuses a file that no longer matches its manifest.
+
+## Durable order management (`crew/oms.py`)
+
+Orders are event-sourced: every change is an append-only row in `order_events`, and the in-memory order book is a
+projection rebuilt from that log on start-up, so a restart recovers exactly the recorded state. Order objects are
+immutable — a change replaces the object.
+
+Fencing is atomic in the database. `try_acquire_lease` allocates `token = MAX(token)+1` and inserts it in one
+conditional statement against a partial unique index on `(name, token)`, so two concurrent writers cannot both win;
+`append_order_event_if_lease` checks that the token is the current unexpired one and inserts the event in the same
+statement, so there is no window between check and write. A writer holding a stale token raises `Fenced` and nothing is
+written. An execution writer (one constructed with a venue) must hold a lease.
+
+A transition is validated before anything is persisted: an illegal event raises and leaves no row, so replay stays
+consistent. `submit()` is idempotent on `client_order_id` only while the intent (symbol, side, qty, price) matches; the
+same id with a different intent raises. Fill identity is scoped to venue and symbol, so one `fill_id` cannot suppress a
+fill on another instrument.
+
+`recover(query)` asks the venue about every non-terminal order after a restart: it handles `NEW`, `PARTIALLY_FILLED`,
+`FILLED`, `CANCELED`, `EXPIRED` and `REJECTED`, prices each increment from the change in cumulative quote quantity (not
+the cumulative average), and persists `UNKNOWN` when the query fails or the status is not recognised. `reconcile(
+venue_orders)` reports filled-quantity, state, unknown-status and unknown-order drifts without repairing them.
+`TestnetVenue` wraps the testnet-only REST client; there is no production endpoint and no real-money order path.
+
+## Research evaluation (`crew/ml.py`)
+
+`crew/ml.py` builds causal features (only bars `<= i`), labels the next `h`-bar direction, and runs an expanding-window
+walk-forward with an embargo of `h` bars, so no training label can see a test bar. The model is a small logistic
+regression; every report also shows the naive baselines (always up, majority, previous direction). On the bundled
+`research_data/BTCUSDT-1h-2025-01` dataset (744 real BTCUSDT hourly bars, January 2025, sha256
+`d1907df1024d6c75…`, 0 gaps, 0 duplicates) the pooled out-of-sample accuracy is 0.466 against a 0.507 base rate and a
+log loss of 0.752 against the majority baseline's 0.693 — **no edge is demonstrated**. `reports/examples/ml-walkforward-example.json`
+holds that run; `scripts/train_eval.py` reproduces it.
 
 ## Project layout
 ```

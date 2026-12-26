@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 from .auth import Role, require, Forbidden
 from .engine import CrewSystem, ROOT
 from .models import Approval
-from .modes import Mode, LADDER, gate, Stats
+from .modes import Mode, LADDER, gate
+from . import evidence
 from .desks_synthetic import DESKS, DeskLocked
 from . import drills, desk_d5, skills as skills_mod, backtest as backtest_mod
 from .store import make_store
@@ -53,9 +54,23 @@ DRILLS: dict = {}; D5: dict = {}
 MEM: SharedMemory | None = None; ROUTER: LLMRouter | None = None; JEV: Jev | None = None
 LIVE_FEED: BinancePublicMarketFeed | None = None
 LIVE_FEED_ERROR: str | None = None
+PROOF = None            # crew.proof.ReceiptLog when a signing key is configured, else None
+PROOF_ERROR: str | None = None
 BOOT_READY = False
 H = Header(None)
 TOTP = Header(None, alias="X-TOTP")
+
+def _proof_log(store):
+    """Signed receipts need CREW_PROOF_KEY_HEX, CREW_PROOF_KEY_ID and CREW_PROOF_KEYRING; without them
+    no receipt is emitted (reported as NOT_CONFIGURED) — never a placeholder or a fake signature."""
+    key_hex, key_id, ring_path = (os.environ.get("CREW_PROOF_KEY_HEX", ""), os.environ.get("CREW_PROOF_KEY_ID", ""),
+                                  os.environ.get("CREW_PROOF_KEYRING", ""))
+    if not (key_hex and key_id and ring_path): return None, "receipt signing not configured (CREW_PROOF_KEY_HEX/ID/KEYRING)"
+    try:
+        from .proof import KeyRing, ReceiptLog
+        return ReceiptLog(store, KeyRing.load(ring_path), key_hex, key_id), None
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
 
 async def boot():
     global SYS, DRILLS, D5, MEM, ROUTER, JEV, BOOT_READY, LIVE_FEED, LIVE_FEED_ERROR
@@ -65,7 +80,9 @@ async def boot():
     if ledger_path != ":memory:" and not os.environ.get("DATABASE_URL", "").startswith(("postgres://", "postgresql://")):
         Path(ledger_path).parent.mkdir(parents=True, exist_ok=True)
     MEM = SharedMemory(mp); ROUTER = LLMRouter()
-    SYS = CrewSystem(store=make_store(sqlite_path=ledger_path), memory=MEM); await asyncio.to_thread(SYS.run_paper_day)
+    store = make_store(sqlite_path=ledger_path)
+    globals()["PROOF"], globals()["PROOF_ERROR"] = _proof_log(store)
+    SYS = CrewSystem(store=store, memory=MEM, proof=PROOF); await asyncio.to_thread(SYS.run_paper_day)
     p = ROOT/"reports"/"drills-latest.json"
     DRILLS = json.loads(p.read_text()) if p.exists() else {}
     try: D5 = {"replay": await asyncio.to_thread(desk_d5.replay), "gate0": desk_d5.GATE0, "sebi": desk_d5.sebi_gates(desk_d5.OwnerSignals())}
@@ -233,9 +250,11 @@ def market_data_candles(authorization: str | None = H, symbol: str = "BTCUSDT",
     """Live public spot candles, bootstrapped from Binance public REST and updated by its market stream."""
     auth(authorization, "view")
     if LIVE_FEED is None:
+        # the configured symbol list is still served, so the UI selector works while the feed is off
+        symbols = [s.strip().upper() for s in os.environ.get("CREW_LIVE_MARKET_SYMBOLS", "BTCUSDT,ETHUSDT").split(",") if s.strip()]
         return {"source": "Binance Spot public market data", "data_status": "DISABLED",
                 "symbol": symbol.upper(), "interval_seconds": interval, "candles": [], "read_only": True,
-                "error": LIVE_FEED_ERROR}
+                "symbols": symbols, "error": LIVE_FEED_ERROR}
     try:
         return jd(LIVE_FEED.candles(symbol, interval, limit))
     except ValueError as e:
@@ -343,12 +362,17 @@ def get_mode(authorization: str | None = H):
         "promotion_policy": "verified evidence + signed approval + configured venue execution",
         "execution": execution_status("binance"), "log": SYS.modes.log})
 class ModeIn(BaseModel): mode: str; desk: str | None = None
+def _derived_evidence():
+    """Promotion statistics come from stored artefacts only (ledger, D4 result, drills, backtests)."""
+    return evidence.derive_stats(SYS.store, SYS.result, DRILLS, _backtests())
 def _promotion_evidence(to: Mode):
     subject = f"promote:{SYS.modes.mode.value}->{to.value}"
     row = next((x for x in reversed(SYS.approvals) if x.get("subject") == subject), None)
-    approval = None if row is None else Approval(row["subject"], row["approver"], row["decision"], row["ts"], row["signature"])
-    stats = getattr(SYS, "mode_stats", Stats())
-    return stats if isinstance(stats, Stats) else Stats(), approval
+    approval = None if row is None else Approval(row["subject"], row["approver"], row["decision"], row["ts"], row["signature"], row.get("evidence_digest", ""))
+    stats, ev = _derived_evidence()
+    if row is not None and (row.get("gate_result") or {}).get("evidence_digest") != ev["digest"]:
+        approval = None   # the signed approval was given for different evidence; it does not carry over
+    return stats, approval, ev
 @app.post("/api/mode")
 def post_mode(body: ModeIn, authorization: str | None = H, x_totp: str | None = TOTP):
     r = auth(authorization,"mode_change", x_totp)
@@ -363,9 +387,11 @@ def post_mode(body: ModeIn, authorization: str | None = H, x_totp: str | None = 
             SYS.store.audit(r.value, "mode_rejected", f"{body.desk} {to.value}: desk locked"); raise HTTPException(403, str(e))
         SYS.store.audit(r.value, "desk_mode", f"{body.desk} {to.value}")
         return {"desk": body.desk, "mode": "REPLAY"}
-    if LADDER.index(to) <= LADDER.index(SYS.modes.mode): SYS.modes.mode = to
+    ev = None
+    if LADDER.index(to) <= LADDER.index(SYS.modes.mode):
+        SYS.modes.set_mode(to, f"api:{r.value}")
     else:
-        stats, approval = _promotion_evidence(to)
+        stats, approval, ev = _promotion_evidence(to)
         g = gate(SYS.modes.mode, to, stats, approval)
         reasons = list(g.reasons)
         if g.allowed and LADDER.index(to) > LADDER.index(Mode.PAPER):
@@ -373,11 +399,12 @@ def post_mode(body: ModeIn, authorization: str | None = H, x_totp: str | None = 
             if not readiness["order_submission_available"]:
                 reasons.append("venue execution client is not configured")
         if not reasons and g.allowed:
-            SYS.modes.mode = to
-        else:
-            SYS.store.audit(r.value, "mode_rejected", f"{to.value}: gate denied: {'; '.join(reasons)}")
-            raise HTTPException(403, {"gate_reasons": reasons})
-    SYS.store.audit(r.value, "mode", to.value); return {"mode": SYS.modes.mode.value}
+            reasons = list(SYS.modes.promote(to, stats, approval).reasons)
+        if reasons:
+            SYS.store.audit(r.value, "mode_rejected", f"{to.value}: gate denied: {'; '.join(reasons)} [evidence {ev['digest']}]")
+            raise HTTPException(403, {"gate_reasons": reasons, "evidence": ev})
+    SYS.store.audit(r.value, "mode", to.value)
+    return {"mode": SYS.modes.mode.value, "evidence_digest": ev["digest"] if ev else None}
 class KillIn(BaseModel): reason: str = "manual kill"
 @app.post("/api/kill")
 def kill(body: KillIn, authorization: str | None = H):
@@ -400,19 +427,33 @@ class ApprIn(BaseModel): subject: str; decision: str
 def approve(body: ApprIn, authorization: str | None = H, x_totp: str | None = TOTP):
     r = auth(authorization,"approve", x_totp)
     if body.decision not in ("APPROVE","REJECT"): raise HTTPException(400, "decision must be APPROVE or REJECT")
-    try: a = Approval(body.subject, r.value, body.decision).signed()
-    except Exception as e: raise HTTPException(503, f"cannot sign: {e}")
-    rec = {"subject":a.subject,"approver":a.approver,"decision":a.decision,"ts":a.ts,"signature":a.signature,"verified":a.verify()}
-    if body.subject.startswith("promote:") and "->" in body.subject:
-        try:
-            frm, to = body.subject[8:].split("->")
-            stats = getattr(SYS, "mode_stats", Stats())
-            if not isinstance(stats, Stats):
-                stats = Stats()
-            g = gate(Mode(frm), Mode(to), stats, a)
-            rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons)}
+    promote = body.subject.startswith("promote:") and "->" in body.subject
+    stats = ev = frm = to = None
+    if promote:
+        try: frm, to = body.subject[8:].split("->"); Mode(frm); Mode(to)
         except ValueError: raise HTTPException(400, "bad promote subject")
+        stats, ev = _derived_evidence()      # the digest is signed with the approval
+    try: a = Approval(body.subject, r.value, body.decision, evidence_digest=(ev or {}).get("digest", "")).signed()
+    except Exception as e: raise HTTPException(503, f"cannot sign: {e}")
+    rec = {"subject":a.subject,"approver":a.approver,"decision":a.decision,"ts":a.ts,"signature":a.signature,
+           "evidence_digest":a.evidence_digest,"verified":a.verify()}
+    if promote:
+        g = gate(Mode(frm), Mode(to), stats, a)
+        rec["gate_result"] = {"allowed": g.allowed, "reasons": list(g.reasons),
+                              "evidence_digest": ev["digest"], "evidence": ev}
     SYS.approvals.append(rec); SYS.store.audit(r.value, "approval", f"{a.subject} {a.decision}"); return rec
+@app.get("/api/receipts")
+def receipts(authorization: str | None = H, limit: int = Query(200, ge=0, le=2000)):
+    """crew-proof/v1 receipts emitted for every paper decision, with a chain verification."""
+    auth(authorization, "view")
+    rows = [json.loads(b) for b in SYS.store.receipts()]
+    if PROOF is not None:
+        from .proof import verify_chain
+        check = verify_chain(rows, PROOF.keyring)
+    else:
+        check = {"ok": None, "count": len(rows), "errors": [PROOF_ERROR or "no signing key configured"]}
+    return jd({"count": len(rows), "verification": check, "receipts": rows[-limit:] if limit else [],
+               "status": "EMITTED" if PROOF is not None else "NOT_CONFIGURED"})
 @app.get("/api/audit")
 def audit(authorization: str | None = H): auth(authorization,"view"); return [list(r) for r in SYS.store.rows("audit_log")]
 

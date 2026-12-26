@@ -1,0 +1,246 @@
+{
+ "cost_bps": 10.0,
+ "datasets": [
+  {
+   "baselines": {
+    "always_up": {
+     "accuracy": 0.5,
+     "base_rate": 0.5,
+     "brier": 0.49999999999899997,
+     "log_loss": 13.815521618947177,
+     "n": 560
+    },
+    "majority": {
+     "accuracy": 0.475,
+     "base_rate": 0.5,
+     "brier": 0.25237748121189635,
+     "log_loss": 0.6979151955488447,
+     "n": 560
+    },
+    "previous_direction": {
+     "accuracy": 0.5196428571428572,
+     "base_rate": 0.5,
+     "brier": 0.4803571428561822,
+     "log_loss": 13.272763690446999,
+     "n": 560
+    }
+   },
+   "dataset": "BNBUSDT-1h-2025-01",
+   "folds": 14,
+   "interval": "1h",
+   "pooled": {
+    "accuracy": 0.4857142857142857,
+    "base_rate": 0.5,
+    "brier": 0.26554626281251137,
+    "log_loss": 0.7330963017920497,
+    "n": 560
+   },
+   "qa": {
+    "crossed_bars": 0,
+    "duplicates": 0,
+    "first_open_time": 1735689600000,
+    "gaps": 0,
+    "last_open_time": 1738364400000,
+    "non_positive_prices": 0,
+    "out_of_order": 0,
+    "rows": 744
+   },
+   "rows": 744,
+   "sha256": "acdf9e471ce4c7a89d7228f4b9dd34a1374f2df6fde96fef609c83f626dd1005",
+   "symbol": "BNBUSDT",
+   "trading": {
+    "majority": {
+     "bars": 560,
+     "buy_and_hold": -0.06291423919358219,
+     "cost_bps": 10.0,
+     "cost_paid": 0.003,
+     "exposure": 0.9285714285714286,
+     "gross_return": -0.07427276049253573,
+     "net_return": -0.07727276049253573,
+     "trades": 3
+    },
+    "model": {
+     "bars": 560,
+     "buy_and_hold": -0.06291423919358219,
+     "cost_bps": 10.0,
+     "cost_paid": 0.138,
+     "exposure": 0.6357142857142857,
+     "gross_return": -0.06263290470795668,
+     "net_return": -0.2006329047079567,
+     "trades": 138
+    },
+    "previous_direction": {
+     "bars": 560,
+     "buy_and_hold": -0.06291423919358219,
+     "cost_bps": 10.0,
+     "cost_paid": 0.269,
+     "exposure": 0.5017857142857143,
+     "gross_return": 0.046839585511332715,
+     "net_return": -0.2221604144886673,
+     "trades": 269
+    }
+   }
+  },
+  {
+   "baselines": {
+    "always_up": {
+     "accuracy": 0.5071428571428571,
+     "base_rate": 0.5071428571428571,
+     "brier": 0.4928571428561571,
+     "log_loss": 13.618157024390802,
+     "n": 560
+    },
+    "majority": {
+     "accuracy": 0.4714285714285714,
+     "base_rate": 0.5071428571428571,
+     "brier": 0.2515297985962594,
+     "log_loss": 0.6962099596634573,
+     "n": 560
+    },
+    "previous_direction": {
+     "accuracy": 0.45357142857142857,
+     "base_rate": 0.5071428571428571,
+     "brier": 0.5464285714274786,
+     "log_loss": 15.098385439526796,
+     "n": 560
+    }
+   },
+   "dataset": "BTCUSDT-1h-2025-01",
+   "folds": 14,
+   "interval": "1h",
+   "pooled": {
+    "accuracy": 0.4660714285714286,
+    "base_rate": 0.5071428571428571,
+    "brier": 0.274241229246497,
+    "log_loss": 0.7524115683067821,
+    "n": 560
+   },
+   "qa": {
+    "crossed_bars": 0,
+    "duplicates": 0,
+    "first_open_time": 1735689600000,
+    "gaps": 0,
+    "last_open_time": 1738364400000,
+    "non_positive_prices": 0,
+    "out_of_order": 0,
+    "rows": 744
+   },
+   "rows": 744,
+   "sha256": "d1907df1024d6c758475d8faccc003ee36c75a0d8a56d5333eefe302cd3e401b",
+   "symbol": "BTCUSDT",
+   "trading": {
+    "majority": {
+     "bars": 560,
+     "buy_and_hold": 0.046606410388302044,
+     "cost_bps": 10.0,
+     "cost_paid": 0.005,
+     "exposure": 0.7857142857142857,
+     "gross_return": -0.059194159748241715,
+     "net_return": -0.06419415974824172,
+     "trades": 5
+    },
+    "model": {
+     "bars": 560,
+     "buy_and_hold": 0.046606410388302044,
+     "cost_bps": 10.0,
+     "cost_paid": 0.14200000000000002,
+     "exposure": 0.49464285714285716,
+     "gross_return": -0.028057431775029618,
+     "net_return": -0.17005743177502963,
+     "trades": 142
+    },
+    "previous_direction": {
+     "bars": 560,
+     "buy_and_hold": 0.046606410388302044,
+     "cost_bps": 10.0,
+     "cost_paid": 0.30500000000000005,
+     "exposure": 0.5071428571428571,
+     "gross_return": -0.007553958969090613,
+     "net_return": -0.31255395896909066,
+     "trades": 305
+    }
+   }
+  },
+  {
+   "baselines": {
+    "always_up": {
+     "accuracy": 0.49464285714285716,
+     "base_rate": 0.49464285714285716,
+     "brier": 0.5053571428561322,
+     "log_loss": 13.963545064864457,
+     "n": 560
+    },
+    "majority": {
+     "accuracy": 0.4589285714285714,
+     "base_rate": 0.49464285714285716,
+     "brier": 0.25170026400717277,
+     "log_loss": 0.6965529439407251,
+     "n": 560
+    },
+    "previous_direction": {
+     "accuracy": 0.4642857142857143,
+     "base_rate": 0.49464285714285716,
+     "brier": 0.5357142857132142,
+     "log_loss": 14.80233866620276,
+     "n": 560
+    }
+   },
+   "dataset": "ETHUSDT-1h-2025-01",
+   "folds": 14,
+   "interval": "1h",
+   "pooled": {
+    "accuracy": 0.5267857142857143,
+    "base_rate": 0.49464285714285716,
+    "brier": 0.2736790857768685,
+    "log_loss": 0.8166961006553546,
+    "n": 560
+   },
+   "qa": {
+    "crossed_bars": 0,
+    "duplicates": 0,
+    "first_open_time": 1735689600000,
+    "gaps": 0,
+    "last_open_time": 1738364400000,
+    "non_positive_prices": 0,
+    "out_of_order": 0,
+    "rows": 744
+   },
+   "rows": 744,
+   "sha256": "d3fb3b72dd54ff2a79e4fefd2104d7b4d75d1144135343813f6178984b0900a1",
+   "symbol": "ETHUSDT",
+   "trading": {
+    "majority": {
+     "bars": 560,
+     "buy_and_hold": -0.11541642432922439,
+     "cost_bps": 10.0,
+     "cost_paid": 0.007,
+     "exposure": 0.7142857142857143,
+     "gross_return": -0.2754750151851757,
+     "net_return": -0.2824750151851757,
+     "trades": 7
+    },
+    "model": {
+     "bars": 560,
+     "buy_and_hold": -0.11541642432922439,
+     "cost_bps": 10.0,
+     "cost_paid": 0.202,
+     "exposure": 0.5071428571428571,
+     "gross_return": -0.06826282278477214,
+     "net_return": -0.27026282278477215,
+     "trades": 202
+    },
+    "previous_direction": {
+     "bars": 560,
+     "buy_and_hold": -0.11541642432922439,
+     "cost_bps": 10.0,
+     "cost_paid": 0.29900000000000004,
+     "exposure": 0.49464285714285716,
+     "gross_return": 0.010239677620361154,
+     "net_return": -0.2887603223796389,
+     "trades": 299
+    }
+   }
+  }
+ ],
+ "schema": "crew-ml-multisymbol/v1"
+}

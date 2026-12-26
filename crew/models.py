@@ -82,11 +82,12 @@ class Approval:
     approver: str; decision: str   # APPROVE / REJECT
     ts: str = field(default_factory=lambda: now().isoformat())
     signature: str = ""
+    evidence_digest: str = ""     # sha256 digest of the evidence the owner approved ("" = none)
     def _msg(self) -> bytes:
-        return json.dumps([self.subject,self.approver,self.decision,self.ts]).encode()
+        return json.dumps([self.subject,self.approver,self.decision,self.ts,self.evidence_digest]).encode()
     def signed(self) -> "Approval":
         sig = hmac.new(_key(), self._msg(), hashlib.sha256).hexdigest()
-        return Approval(self.subject,self.approver,self.decision,self.ts,sig)
+        return Approval(self.subject,self.approver,self.decision,self.ts,sig,self.evidence_digest)
     def verify(self) -> bool:
         try: exp = hmac.new(_key(), self._msg(), hashlib.sha256).hexdigest()
         except ApprovalKeyMissing: return False

@@ -42,7 +42,7 @@ An order intent is immutable once risk-approved. Any material change to symbol, 
 | Reconciliation | Internal paper/replay ledger reconciliation is exercised. | Exchange orders, fills, fees, balances, and positions have not been reconciled against a venue account. |
 | Audit/alerts | Append-only local audit trail and safety drills are covered by tests. | End-to-end venue event capture, durable production alert delivery, and operational recovery remain unqualified. |
 
-The authoritative dated status and gate evidence is [`reports/LIVE_GATES.md`](../reports/LIVE_GATES.md). The testnet client’s contract tests and the local drills do not substitute for remote account/order lifecycle evidence.
+The authoritative dated status and gate evidence is [`reports/LIVE_GATES.md`](https://github.com/CodesbyFebin/Trading-Crew-app/blob/main/reports/LIVE_GATES.md). The testnet client’s contract tests and the local drills do not substitute for remote account/order lifecycle evidence.
 
 ## Verification needed for each stage
 
