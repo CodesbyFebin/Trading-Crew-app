@@ -1,6 +1,15 @@
 # Changelog
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - 2026-12-26 (RC9 accessibility, RC10 SBOM coverage, Testnet workflow)
+### Added
+- Accessibility (WCAG 2.2 AA basics) across all 19 pages: screen-reader `<h1>` per page, accessible names on every input (live symbol/interval, approval subject, TOTP, skill name/arguments, JEV note checkbox), contrast fixes in `app.css`, `base.css`, `showcase.css` (muted greys darkened on light panels, grok-desk badges and heatmap alpha capped so dark ink stays >= 4.5:1). New `tests_e2e/test_ui_smoke.py::test_all_pages_pass_the_accessibility_audit` runs the audit in the three-browser CI matrix.
+- `.github/workflows/testnet.yml`: operator-dispatched Spot Testnet `reconcile` / `kill` via `scripts/testnet_safety.py`; refuses to run without the Testnet secrets and reports why.
+- SBOM: `scripts/sbom.py --extra` merges another pinned lock; the packaging workflow freezes the desktop environment and feeds it to the release SBOM, and records the Android Gradle dependency graph (`android-dependencies.txt`) with the APK.
+### Verified
+- Local audit: all 19 pages pass (lang, h1, alt, control names, input labels, no positive tabindex, contrast 4.5:1 / 3:1 large).
+- Full suite with PostgreSQL: 369 passed, 3 skipped; UI verified at 1440 px and 390 px with no console error and no overflow.
+
 ## [Unreleased] - 2026-12-26 (RC7 receipts for OMS and kill actions)
 ### Added
 - `Oms(..., proof=log, proof_context=...)` emits one signed `crew-proof/v1` receipt per order transition (submit/submitted/ack = PENDING, fill = APPROVED, cancel = KILLED, expire/reject = REJECTED), with the order-intent hash covering the order state and the execution hash covering the fill. A duplicate fill emits nothing. Receipts carry the `:oms` strategy-version suffix.

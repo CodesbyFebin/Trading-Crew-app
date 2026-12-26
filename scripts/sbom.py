@@ -40,9 +40,14 @@ def provenance() -> list[dict]:
     return [{"name": f"build:{k}", "value": v} for k, v in env.items() if v]
 
 
-def build(lock_text: str, *, version: str = "0.0.0", timestamp: str | None = None) -> dict:
+def build(lock_text: str, *, version: str = "0.0.0", timestamp: str | None = None,
+          extra_locks: list[str] | None = None) -> dict:
+    pins = list(parse_lock(lock_text))
+    for text in (extra_locks or []):
+        for n, v in parse_lock(text):
+            if (n, v) not in pins: pins.append((n, v))
     comps = [{"type": "library", "name": n, "version": v, "purl": purl(n, v),
-              "bom-ref": purl(n, v)} for n, v in parse_lock(lock_text)]
+              "bom-ref": purl(n, v)} for n, v in pins]
     return {
         "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
         "metadata": {"timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
@@ -60,8 +65,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--lock", default=str(ROOT / "requirements.lock"))
     ap.add_argument("--out", default="sbom.cdx.json")
     ap.add_argument("--version", default="0.0.0")
+    ap.add_argument("--extra", action="append", default=[],
+                    help="another pinned requirements file to merge (e.g. a desktop pip freeze lock)")
     a = ap.parse_args(argv)
-    doc = build(Path(a.lock).read_text(), version=a.version)
+    extras = [Path(x).read_text() for x in a.extra if Path(x).exists()]
+    doc = build(Path(a.lock).read_text(), version=a.version, extra_locks=extras)
     Path(a.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
     print(f"wrote {a.out}: {len(doc['components'])} components")
     return 0

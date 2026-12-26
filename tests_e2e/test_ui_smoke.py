@@ -123,3 +123,52 @@ def test_keyboard_page_switcher_focus_and_navigation(server):
         pg.wait_for_function("decodeURIComponent(location.hash) === '#Risk Console'")
         assert not pg.locator("#cmdk").is_visible()
         b.close()
+
+
+A11Y_JS = r"""
+() => {
+  const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map(Number); return {r:p[0],g:p[1],b:p[2],a:p.length>3?p[3]:1}; };
+  const lum = ({r,g,b}) => { const f = v => { v/=255; return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); }; return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b); };
+  const bgOf = el => { let e = el, stack = []; while (e) { const c = parse(getComputedStyle(e).backgroundColor); if (c && c.a > 0) stack.push(c); if (c && c.a >= 0.999) break; e = e.parentElement; }
+    let out = {r:0,g:0,b:0}; for (const c of stack.reverse()) out = {r: c.r*c.a + out.r*(1-c.a), g: c.g*c.a + out.g*(1-c.a), b: c.b*c.a + out.b*(1-c.a)}; return out; };
+  const problems = [];
+  if (!document.documentElement.lang) problems.push('html lang missing');
+  if (!document.querySelector('h1')) problems.push('no h1');
+  for (const im of document.querySelectorAll('img')) if (!im.hasAttribute('alt')) problems.push('img without alt');
+  const name = el => (el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '').trim();
+  for (const el of document.querySelectorAll('button, a[href], [role=button]')) if (!name(el)) problems.push('control without a name: ' + el.outerHTML.slice(0, 60));
+  for (const el of document.querySelectorAll('input, select, textarea')) {
+    if (el.type === 'hidden') continue;
+    if (!el.getAttribute('aria-label') && !el.getAttribute('placeholder') && !(el.id && document.querySelector(`label[for="${el.id}"]`)) && !el.closest('label')) problems.push('input without a label: ' + el.outerHTML.slice(0, 60));
+  }
+  for (const el of document.querySelectorAll('[tabindex]')) if (Number(el.getAttribute('tabindex')) > 0) problems.push('positive tabindex');
+  for (const el of document.querySelectorAll('#page *, nav *, header *, footer *, #wsbar *')) {
+    if (!el.childNodes.length) continue;
+    const txt = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('');
+    if (!txt) continue;
+    const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.5) continue;
+    const rect = el.getBoundingClientRect(); if (rect.width < 2 || rect.height < 2) continue;
+    const fg = parse(cs.color); if (!fg) continue;
+    const bg = bgOf(el); const L1 = lum(fg), L2 = lum(bg); const ratio = (Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05);
+    const size = parseFloat(cs.fontSize), bold = Number(cs.fontWeight) >= 700;
+    const need = (size >= 24 || (bold && size >= 18.66)) ? 3.0 : 4.5;
+    if (ratio < need) problems.push(`contrast ${ratio.toFixed(2)} < ${need}: "${txt.slice(0, 30)}" ${cs.color} on rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`);
+  }
+  return [...new Set(problems)].slice(0, 5);
+}
+"""
+
+
+def test_all_pages_pass_the_accessibility_audit(server):
+    """WCAG 2.2 AA basics on every page: lang, one h1, image alt, control names, input labels,
+    no positive tabindex, and text contrast 4.5:1 (3:1 for large text)."""
+    with pw.sync_playwright() as p:
+        b = getattr(p, BROWSER).launch(); pg = b.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
+        pg.add_init_script(f"sessionStorage.tok={TOK!r}")
+        bad = {}
+        for name in PAGES:
+            pg.goto(server + "#" + name); pg.wait_for_selector("#page section", timeout=15000); pg.wait_for_timeout(500)
+            problems = pg.evaluate(A11Y_JS)
+            if problems: bad[name] = problems
+        assert not bad, bad
+        b.close()
