@@ -105,18 +105,38 @@ def baselines(y: np.ndarray, last_ret_sign: np.ndarray) -> dict:
             "previous_direction": metrics(y, (last_ret_sign > 0).astype(float))}
 
 
+def trading_metrics(prob: np.ndarray, fwd_returns: np.ndarray, *, cost_bps: float = 10.0,
+                    threshold: float = 0.5) -> dict:
+    """Long-only rule priced on the same out-of-sample bars: hold when p >= threshold, flat otherwise,
+    rebalancing every bar and paying cost_bps on every position change. Gross and net are both reported
+    so the cost assumption is visible; buy-and-hold is the reference."""
+    p = np.asarray(prob, dtype=float)
+    r = np.asarray(fwd_returns, dtype=float)
+    pos = (p >= threshold).astype(float)
+    prev = np.concatenate([[0.0], pos[:-1]])
+    turnover = np.abs(pos - prev)
+    cost = turnover * (cost_bps / 10_000.0)
+    gross = float((pos * r).sum())
+    net = float((pos * r).sum() - cost.sum())
+    return {"bars": int(len(r)), "exposure": float(pos.mean()), "trades": int(turnover.sum()),
+            "cost_bps": float(cost_bps), "cost_paid": float(cost.sum()),
+            "gross_return": gross, "net_return": net, "buy_and_hold": float(r.sum())}
+
+
 @dataclass
 class WalkForwardResult:
     folds: list[dict] = field(default_factory=list)
     pooled: dict = field(default_factory=dict)
     baselines: dict = field(default_factory=dict)
+    trading: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return {"folds": self.folds, "pooled": self.pooled, "baselines": self.baselines}
+        return {"folds": self.folds, "pooled": self.pooled, "baselines": self.baselines, "trading": self.trading}
 
 
 def evaluate(rows: list[dict], *, horizon: int = 1, lookback: int = 24, train_min: int = 120,
-             test_size: int = 40, step: int | None = None, embargo: int | None = None) -> WalkForwardResult:
+             test_size: int = 40, step: int | None = None, embargo: int | None = None,
+             cost_bps: float = 10.0) -> WalkForwardResult:
     if embargo is not None and embargo < horizon: raise ValueError("embargo must cover label horizon")
     X, y, idx = build_dataset(rows, horizon=horizon, lookback=lookback)
     folds = walk_forward(len(y), train_min=train_min, test_size=test_size, step=step,
@@ -135,4 +155,11 @@ def evaluate(rows: list[dict], *, horizon: int = 1, lookback: int = 24, train_mi
     res.pooled = metrics(np.concatenate(all_y), np.concatenate(all_p))
     res.baselines = baselines(np.concatenate(all_y), np.concatenate(all_prev))
     res.baselines["majority"] = metrics(np.concatenate(all_y), np.concatenate(all_majority))
+    close = np.array([float(r["close"]) for r in rows], dtype=float)
+    fwd = np.array([close[i + horizon] / close[i] - 1.0 for i in idx], dtype=float)
+    te_all = np.concatenate([f[1] for f in folds])
+    p_all, prev_all, maj_all = np.concatenate(all_p), np.concatenate(all_prev), np.concatenate(all_majority)
+    res.trading = {"model": trading_metrics(p_all, fwd[te_all], cost_bps=cost_bps),
+                   "previous_direction": trading_metrics((prev_all > 0).astype(float), fwd[te_all], cost_bps=cost_bps),
+                   "majority": trading_metrics(maj_all, fwd[te_all], cost_bps=cost_bps)}
     return res

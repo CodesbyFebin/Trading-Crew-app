@@ -86,3 +86,24 @@ def test_rejects_short_embargo_and_overlapping_windows():
     expected = metrics(np.concatenate([y[te] for tr, te in folds]),
                        np.concatenate([np.full(len(te), y[tr].mean()) for tr, te in folds]))
     assert evaluate(rows).baselines["majority"] == expected
+
+
+def test_trading_metrics_charge_cost_on_every_position_change():
+    from crew.ml import trading_metrics
+    r = np.array([0.01, -0.01, 0.02])
+    p = np.array([0.9, 0.1, 0.9])            # long, flat, long -> 3 changes from the initial flat state
+    m = trading_metrics(p, r, cost_bps=10)
+    assert m["trades"] == 3 and m["cost_paid"] == pytest.approx(0.003)
+    assert m["gross_return"] == pytest.approx(0.01 + 0.02)
+    assert m["net_return"] == pytest.approx(0.03 - 0.003)
+    assert m["buy_and_hold"] == pytest.approx(0.01 - 0.01 + 0.02)
+    assert trading_metrics(p, r, cost_bps=0)["net_return"] == pytest.approx(0.03)
+
+
+def test_evaluate_reports_cost_adjusted_trading_for_model_and_baselines():
+    rows = _rows(400)
+    d = evaluate(rows, train_min=120, test_size=40, cost_bps=5).to_dict()
+    assert set(d["trading"]) == {"model", "previous_direction", "majority"}
+    for m in d["trading"].values():
+        assert m["cost_bps"] == 5 and m["net_return"] <= m["gross_return"]
+        assert m["bars"] == d["pooled"]["n"]

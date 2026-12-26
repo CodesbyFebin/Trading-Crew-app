@@ -29,17 +29,19 @@ def main(argv: list[str]) -> int:
     ap.add_argument("dataset"); ap.add_argument("--horizon", type=int, default=1)
     ap.add_argument("--lookback", type=int, default=24); ap.add_argument("--train-min", type=int, default=120)
     ap.add_argument("--test-size", type=int, default=40); ap.add_argument("--embargo", type=int, default=None)
+    ap.add_argument("--cost-bps", type=float, default=10.0)
     ap.add_argument("--out", default=str(ROOT / "reports" / "ml-walkforward-latest.json"))
     a = ap.parse_args(argv)
     # bandit B615 is a false positive here: crew.datasets.load_dataset reads a local JSONL file
     # whose sha256 is checked against its manifest; nothing is downloaded.
     rows, m = load_local_dataset(a.dataset)  # nosec B615
     res = evaluate(rows, horizon=a.horizon, lookback=a.lookback, train_min=a.train_min,
-                   test_size=a.test_size, embargo=a.embargo)
+                   test_size=a.test_size, embargo=a.embargo, cost_bps=a.cost_bps)
     report = {"schema": "crew-ml-walkforward/v1", "dataset": {"path": a.dataset, "sha256": m["sha256"],
               "symbol": m["symbol"], "interval": m["interval"], "rows": m["rows"], "qa": m["qa"]},
               "params": {"horizon": a.horizon, "lookback": a.lookback, "train_min": a.train_min,
                          "test_size": a.test_size, "embargo": a.embargo if a.embargo is not None else a.horizon,
+                         "cost_bps": a.cost_bps,
                          "features": list(FEATURE_NAMES), "model": "logistic regression (batch GD, L2=1.0, 400 epochs)"},
               "code_commit": _git_head(), **res.to_dict(),
               "note": "out-of-sample walk-forward metrics; compare with the naive baselines; no profitability claim"}
